@@ -1,6 +1,6 @@
 import { nextTestSetup } from 'e2e-utils'
 import execa from 'execa'
-import { retry, runNextCommand } from 'next-test-utils'
+import { retry } from 'next-test-utils'
 
 const expectedDts = `
 type AppRoutes = "/" | "/_shop/[[...category]]" | "/dashboard" | "/dashboard/settings" | "/docs/[...slug]" | "/gallery/photo/[id]" | "/project/[slug]"
@@ -12,15 +12,13 @@ type RewriteRoutes = "/api-legacy/[version]/[[...endpoint]]" | "/docs-old/[...pa
 type Routes = AppRoutes | PageRoutes | LayoutRoutes | RedirectRoutes | RewriteRoutes | AppRouteHandlerRoutes
 `
 
+// TODO(deploy-test-completion): Re-enable this suite in deploy mode.
+// It likely asserts local CLI or runtime output that deploy tests do not expose.
+// @force-gate !deploy
 describe('typed-routes', () => {
-  const { next, isNextDev, isNextStart, skipped } = nextTestSetup({
+  const { next, isNextDev, isNextStart } = nextTestSetup({
     files: __dirname,
-    skipDeployment: true,
   })
-
-  if (skipped) {
-    return
-  }
 
   it('should generate route types correctly', async () => {
     // Route type generation happens after the "Ready" log fires; give it time.
@@ -129,11 +127,9 @@ type InvalidRoute = RouteContext<'/api/users/invalid'>`
     })
 
     it('should exit typegen successfully', async () => {
-      const { code } = await runNextCommand(['typegen'], {
-        cwd: next.testDir,
-      })
+      const { exitCode } = await next.runCommand(['typegen'])
 
-      expect(code).toBe(0)
+      expect(exitCode).toBe(0)
     })
   }
 })

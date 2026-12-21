@@ -1,217 +1,269 @@
-import { nextTestSetup } from 'e2e-utils'
-import { retry, toggleDevToolsIndicatorPopover } from 'next-test-utils'
-import { Playwright } from 'next-webdriver'
+import { retry } from 'next-test-utils'
+import {
+  setupInstantNavPanelTests,
+  waitForPanelRouterTransition,
+  waitForInstantModeCookie,
+  clearInstantModeCookie,
+  waitForInstantModeCookieAbsent,
+  clickStartCapturing,
+  clickResume,
+  getInstantNavPanel,
+  getInstantNavPanelText,
+  closePanelViaHeader,
+  waitForAppHydration,
+  openInstantNavPanel,
+  reopenInstantNavPanelFromMenu,
+  expectIdlePanel,
+  expectPendingPanel,
+  expectMpaPanel,
+  expectTargetPageMpaShell,
+  expectTargetPageRendered,
+} from './instant-navs-devtools.util'
 
 describe('instant-nav-panel', () => {
-  const { isNextDev, isTurbopack, next } = nextTestSetup({
-    files: __dirname,
-  })
+  const { next } = setupInstantNavPanelTests()
 
-  async function waitForPanelRouterTransition() {
-    // Run all the necessary CSS transitions
-    // and click-outside event handler adjustment due to cascading update.
-    // TODO: Consider disabling transitions entirely in Next.js tests.
-    await new Promise((resolve) =>
-      setTimeout(
-        resolve,
-        // MENU_DURATION_MS + some flakiness buffer
-        200 + 50
-      )
-    )
-  }
+  describe('idle state', () => {
+    it('should open panel in the idle state', async () => {
+      const browser = await next.browser('/')
+      await clearInstantModeCookie(browser)
+      await browser.waitForElementByCss('[data-testid="home-title"]')
 
-  async function waitForInstantModeCookie(browser: Playwright): Promise<void> {
-    await retry(async () => {
-      const cookie = await browser.eval(() => document.cookie)
-      expect(cookie).toMatch(/next-instant-navigation-testing=[^;]+/)
-    })
-  }
+      await openInstantNavPanel(browser)
 
-  async function clearInstantModeCookie(browser: Playwright) {
-    await browser.eval(() => {
-      document.cookie = 'next-instant-navigation-testing=; path=/; max-age=0'
-    })
-  }
-
-  async function clickInstantNavMenuItem(browser: Playwright) {
-    await browser.elementByCss('[data-instant-nav]').click()
-  }
-
-  async function clickStartClientNav(browser: Playwright) {
-    await browser
-      // TODO: Monitor if we need to increase timeouts for all *instant calls
-      .elementByCss('[data-instant-nav-client]', { timeout: 50 })
-      .click()
-    await waitForInstantModeCookie(browser)
-  }
-
-  async function getInstantNavPanelText(browser: Playwright): Promise<string> {
-    return browser.elementByCssInstant('.instant-nav-panel').text()
-  }
-
-  async function closePanelViaHeader(browser: Playwright) {
-    return browser.elementByCss('#_next-devtools-panel-close').click()
-  }
-
-  async function hasInstantNavPanelOpen(browser: Playwright): Promise<void> {
-    await browser.elementByCssInstant('.instant-nav-panel')
-  }
-
-  async function openInstantNavPanel(browser: Playwright) {
-    await toggleDevToolsIndicatorPopover(browser)
-    await waitForPanelRouterTransition()
-    await clickInstantNavMenuItem(browser)
-
-    await retry(
-      async () => {
-        await hasInstantNavPanelOpen(browser)
-      },
-      5_000,
-      500
-    )
-    await waitForPanelRouterTransition()
-  }
-
-  it('should open panel in waiting state without setting cookie', async () => {
-    const browser = await next.browser('/')
-    await clearInstantModeCookie(browser)
-    await browser.waitForElementByCss('[data-testid="home-title"]')
-
-    await openInstantNavPanel(browser)
-
-    // Panel should show waiting state with Page load and Client navigation sections
-    await retry(async () => {
-      const text = await getInstantNavPanelText(browser)
-      expect(text).toContain('Page load')
-      expect(text).toContain('Client navigation')
-    })
-
-    // Cookie should NOT be set yet (only set when user clicks Reload or Start)
-    const cookie = await browser.eval(() => document.cookie)
-    expect(cookie).not.toContain('next-instant-navigation-testing=')
-
-    // Clean up
-    await clearInstantModeCookie(browser)
-  })
-
-  it('should show client nav state after clicking Start and navigating', async () => {
-    const targetPage = '/target-page/my-post?search=foo'
-    if (isNextDev && !isTurbopack) {
-      // warmup target page compilation before clicking Start, to avoid extra flakiness.
-      void next.render(targetPage).catch(() => {})
-    }
-    const browser = await next.browser('/')
-    await clearInstantModeCookie(browser)
-    await browser.waitForElementByCss('[data-testid="home-title"]')
-
-    await openInstantNavPanel(browser)
-
-    // Click Start to enter client-nav-waiting state
-    await clickStartClientNav(browser)
-
-    // Cookie should now be set
-    await waitForInstantModeCookie(browser)
-
-    // Panel should show client-nav-waiting state
-    await retry(async () => {
-      const text = await getInstantNavPanelText(browser)
-      expect(text).toContain('Client navigation')
-      expect(text).toContain('Click any link')
-    })
-
-    // Navigate to target page via SPA (use eval to bypass overlay pointer interception)
-    await browser.eval((page) => {
-      document.querySelector<HTMLAnchorElement>(`[href="${page}"]`)!.click()
-    }, targetPage)
-
-    // Panel should transition to client-nav state
-    await retry(async () => {
-      const text = await getInstantNavPanelText(browser)
-      expect(text).toContain('Client navigation')
-      expect(text).toContain('prefetched UI')
-      expect(text).toContain('Continue rendering')
-    })
-
-    // Clean up
-    await clearInstantModeCookie(browser)
-  })
-
-  it('should show loading skeleton during SPA navigation after clicking Start', async () => {
-    const targetPage = '/target-page/my-post?search=foo'
-    if (isNextDev && !isTurbopack) {
-      // warmup target page compilation before clicking Start, to avoid extra flakiness.
-      void next.render(targetPage).catch(() => {})
-    }
-    const browser = await next.browser('/')
-    await clearInstantModeCookie(browser)
-    await browser.waitForElementByCss('[data-testid="home-title"]')
-
-    await openInstantNavPanel(browser)
-
-    // Click Start to activate the navigation lock
-    await clickStartClientNav(browser)
-
-    // Navigate to target page via SPA (use eval to bypass overlay pointer interception)
-    await browser.eval((page) => {
-      document.querySelector<HTMLAnchorElement>(`[href="${page}"]`)!.click()
-    }, targetPage)
-
-    // The data fetching skeleton should be visible (dynamic content is locked).
-    // Use a longer timeout because dev mode needs to compile the target page.
-    await retry(
-      async () => {
-        const skeleton = await browser.hasElementByCss(
-          '[data-testid="dynamic-skeleton"]'
+      // Panel should show the idle helper copy and capture controls.
+      await retry(async () => {
+        const text = await getInstantNavPanelText(browser)
+        expect(text).toContain('Pause on navigations')
+        expect(text).toContain(
+          'When enabled, every navigation will pause so you can inspect the loading shell before resuming.'
         )
-        expect(skeleton).toBe(true)
-      },
-      30000,
-      500
-    )
+      })
 
-    // Clean up
-    await clearInstantModeCookie(browser)
-  })
+      // Cookie should NOT be set yet (only set when user starts capturing)
+      const cookie = await browser.eval(() => document.cookie)
+      expect(cookie).not.toContain('next-instant-navigation-testing=')
 
-  it('should auto-open panel on page load when cookie is already set', async () => {
-    const browser = await next.browser('/')
-    await clearInstantModeCookie(browser)
-    await browser.waitForElementByCss('[data-testid="home-title"]')
-
-    // Open the panel and click Start to set the cookie
-    await openInstantNavPanel(browser)
-    await clickStartClientNav(browser)
-
-    // Reload — the cookie persists, so the panel should auto-open
-    await browser.refresh()
-    await browser.waitForElementByCss('[data-testid="home-title"]')
-
-    await retry(async () => {
-      await hasInstantNavPanelOpen(browser)
+      // Clean up
+      await clearInstantModeCookie(browser)
     })
 
-    // Clean up
-    await clearInstantModeCookie(browser)
+    it('should not set cookie when closing panel from idle state', async () => {
+      const browser = await next.browser('/')
+      await clearInstantModeCookie(browser)
+      await browser.waitForElementByCss('[data-testid="home-title"]')
+
+      await openInstantNavPanel(browser)
+
+      // Verify cookie is NOT set (panel opened without activating lock)
+      const cookie = await browser.eval(() => document.cookie)
+      expect(cookie).not.toContain('next-instant-navigation-testing=')
+
+      // Close panel via X button
+      await closePanelViaHeader(browser)
+
+      // Cookie should still not be set, and no reload should happen
+      await retry(async () => {
+        const cookieAfter = await browser.eval(() => document.cookie)
+        expect(cookieAfter).not.toContain('next-instant-navigation-testing=')
+      })
+    })
   })
 
-  it('should not set cookie when closing panel from waiting state', async () => {
-    const browser = await next.browser('/')
-    await clearInstantModeCookie(browser)
-    await browser.waitForElementByCss('[data-testid="home-title"]')
+  describe('awaiting navigation state', () => {
+    it('should reset the panel and app when pressing the close button from awaiting navigation', async () => {
+      const browser = await next.browser('/')
+      await clearInstantModeCookie(browser)
+      await browser.waitForElementByCss('[data-testid="home-title"]')
 
-    await openInstantNavPanel(browser)
+      await openInstantNavPanel(browser)
+      await clickStartCapturing(browser)
+      await expectPendingPanel(browser)
 
-    // Verify cookie is NOT set (panel opened without activating lock)
-    const cookie = await browser.eval(() => document.cookie)
-    expect(cookie).not.toContain('next-instant-navigation-testing=')
+      // The pending text appears before the panel finishes expanding. Its
+      // header can move out from under the pointer during the click.
+      await browser
+        .locator('.instant-nav-content-container')
+        .evaluate(async (el) => {
+          await Promise.all(
+            el.getAnimations().map((animation) => animation.finished)
+          )
+        })
+      await closePanelViaHeader(browser)
+      await waitForInstantModeCookieAbsent(browser)
+      await browser.locator('.instant-nav-panel').waitFor({ state: 'detached' })
+      await browser.waitForElementByCss('[data-testid="home-title"]')
+      await waitForAppHydration(browser)
 
-    // Close panel via X button
-    await closePanelViaHeader(browser)
+      await reopenInstantNavPanelFromMenu(browser)
+      await expectIdlePanel(browser)
+    })
+  })
 
-    // Cookie should still not be set, and no reload should happen
-    await retry(async () => {
-      const cookieAfter = await browser.eval(() => document.cookie)
-      expect(cookieAfter).not.toContain('next-instant-navigation-testing=')
+  describe('MPA captures', () => {
+    it('should keep the paused banner readable with an explicit light or dark theme', async () => {
+      const browser = await next.browser('/target-page/my-post?search=foo')
+      await clearInstantModeCookie(browser)
+      await openInstantNavPanel(browser)
+      await clickStartCapturing(browser)
+      await browser.refresh()
+      await expectMpaPanel(browser)
+
+      for (const theme of ['dark', 'light']) {
+        const colors = await browser.eval((theme) => {
+          const portal = document.querySelector('nextjs-portal')!
+          portal.classList.remove('dark', 'light')
+          portal.classList.add(theme)
+          const banner = portal.shadowRoot!.querySelector(
+            '.instant-nav-debugger-paused'
+          )!
+          const button = banner.querySelector('button')!
+          return {
+            text: getComputedStyle(banner).color,
+            background: getComputedStyle(banner).backgroundColor,
+            buttonText: getComputedStyle(button).color,
+            buttonBackground: getComputedStyle(button).backgroundColor,
+          }
+        }, theme)
+        function luminance(color: string) {
+          const [red, green, blue] = color.match(/\d+/g)!.map((channel) => {
+            const value = Number(channel) / 255
+            return value <= 0.04045
+              ? value / 12.92
+              : ((value + 0.055) / 1.055) ** 2.4
+          })
+          return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+        }
+        function contrast(foreground: string, background: string) {
+          const values = [luminance(foreground), luminance(background)].sort(
+            (a, b) => b - a
+          )
+          return (values[0] + 0.05) / (values[1] + 0.05)
+        }
+        expect(contrast(colors.text, colors.background)).toBeGreaterThanOrEqual(
+          4.5
+        )
+        expect(
+          contrast(colors.buttonText, colors.buttonBackground)
+        ).toBeGreaterThanOrEqual(4.5)
+      }
+      await clearInstantModeCookie(browser)
+    })
+
+    it('should show page load state after clicking Start and refreshing', async () => {
+      const browser = await next.browser('/target-page/my-post?search=foo')
+      await clearInstantModeCookie(browser)
+
+      await openInstantNavPanel(browser)
+
+      await clickStartCapturing(browser)
+      await browser.refresh()
+      await getInstantNavPanel(browser)
+
+      await expectMpaPanel(browser)
+    })
+
+    it('should auto-open panel on page load when cookie is already set', async () => {
+      const browser = await next.browser('/')
+      await clearInstantModeCookie(browser)
+      await browser.waitForElementByCss('[data-testid="home-title"]')
+
+      // Open the panel and click Start to set the cookie
+      await openInstantNavPanel(browser)
+      await clickStartCapturing(browser)
+
+      // Reload — the cookie persists, so the panel should auto-open
+      await browser.refresh()
+      await browser.waitForElementByCss('[data-testid="home-title"]')
+
+      await retry(async () => {
+        await getInstantNavPanel(browser)
+        const text = await getInstantNavPanelText(browser)
+        expect(text).toContain('Loading shell')
+        expect(text).toContain(
+          "You're viewing the shell for this page's initial load."
+        )
+      })
+
+      // Clean up
+      await clearInstantModeCookie(browser)
+    })
+
+    it('should reset the panel and app when pressing the close button from captured MPA state', async () => {
+      const browser = await next.browser('/target-page/my-post?search=foo')
+      await clearInstantModeCookie(browser)
+
+      await openInstantNavPanel(browser)
+      await clickStartCapturing(browser)
+      await browser.refresh()
+      await getInstantNavPanel(browser)
+      await expectMpaPanel(browser)
+      await expectTargetPageMpaShell(browser)
+
+      await closePanelViaHeader(browser)
+      await waitForPanelRouterTransition()
+      await waitForInstantModeCookieAbsent(browser)
+      await expectTargetPageRendered(browser)
+
+      await reopenInstantNavPanelFromMenu(browser)
+      await expectIdlePanel(browser)
+    })
+
+    it('should keep params and searchParams RSC content suspended for a captured MPA page load', async () => {
+      const browser = await next.browser('/target-page/my-post?search=foo')
+      await clearInstantModeCookie(browser)
+
+      await openInstantNavPanel(browser)
+      await clickStartCapturing(browser)
+      await browser.refresh()
+      await getInstantNavPanel(browser)
+      await expectMpaPanel(browser)
+
+      await expectTargetPageMpaShell(browser)
+    })
+
+    it('should show MPA state after clicking a link that crosses root layouts', async () => {
+      const browser = await next.browser('/')
+      await clearInstantModeCookie(browser)
+      await browser.waitForElementByCss('[data-testid="home-title"]')
+      await waitForAppHydration(browser)
+
+      await openInstantNavPanel(browser)
+      await clickStartCapturing(browser)
+      await expectPendingPanel(browser)
+      await browser.eval(() => {
+        document
+          .querySelector<HTMLAnchorElement>('#link-to-mpa-target')!
+          .click()
+      })
+      await browser.waitForElementByCss('[data-testid="mpa-target-title"]')
+      await getInstantNavPanel(browser)
+
+      await expectMpaPanel(browser)
+      await browser
+        .locator('[data-testid="mpa-dynamic-skeleton"]')
+        .waitFor({ state: 'visible' })
+      expect(
+        await browser.locator('[data-testid="mpa-dynamic-content"]').count()
+      ).toBe(0)
+    })
+
+    it('should restart capture and return to awaiting navigation after resuming from MPA state', async () => {
+      const browser = await next.browser('/target-page/my-post?search=foo')
+      await clearInstantModeCookie(browser)
+
+      await openInstantNavPanel(browser)
+      await clickStartCapturing(browser)
+      await browser.refresh()
+      await getInstantNavPanel(browser)
+      await expectMpaPanel(browser)
+      await expectTargetPageMpaShell(browser)
+      await waitForAppHydration(browser)
+
+      await clickResume(browser)
+      await expectPendingPanel(browser)
+      await expectTargetPageRendered(browser)
+      await waitForInstantModeCookie(browser)
     })
   })
 })

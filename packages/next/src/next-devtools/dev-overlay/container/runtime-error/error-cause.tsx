@@ -3,14 +3,15 @@ import React from 'react'
 import { CodeFrame } from '../../components/code-frame/code-frame'
 import { ErrorOverlayCallStack } from '../../components/errors/error-overlay-call-stack/error-overlay-call-stack'
 import { ErrorAggregateErrors } from './error-aggregate-errors'
+import { HotlinkedText } from '../../components/hot-linked-text'
 import type { ReadyErrorCause } from '../../utils/get-error-by-type'
 
 type ErrorCauseProps = {
   cause: ReadyErrorCause
-  dialogResizerRef: React.RefObject<HTMLDivElement | null>
+  isPossibleCause?: boolean
 }
 
-export function ErrorCause({ cause, dialogResizerRef }: ErrorCauseProps) {
+export function ErrorCause({ cause, isPossibleCause }: ErrorCauseProps) {
   const frames = React.use(cause.frames())
   const trimmedMessage = cause.error.message.trim()
 
@@ -28,11 +29,15 @@ export function ErrorCause({ cause, dialogResizerRef }: ErrorCauseProps) {
     <div data-nextjs-error-cause>
       <div className="error-cause-header">
         <span className="error-cause-label">
-          Caused by: {cause.error.name || 'Error'}
+          {isPossibleCause
+            ? 'Possible cause'
+            : `Caused by: ${cause.error.name || 'Error'}`}
         </span>
       </div>
       {trimmedMessage ? (
-        <p className="error-cause-message">{trimmedMessage}</p>
+        <p className="error-cause-message">
+          <HotlinkedText text={trimmedMessage} />
+        </p>
       ) : null}
 
       {firstFrame && (
@@ -42,22 +47,12 @@ export function ErrorCause({ cause, dialogResizerRef }: ErrorCauseProps) {
         />
       )}
 
-      {frames.length > 0 && (
-        <ErrorOverlayCallStack
-          dialogResizerRef={dialogResizerRef}
-          frames={frames}
-        />
-      )}
+      {frames.length > 0 && <ErrorOverlayCallStack frames={frames} />}
 
-      {cause.cause && (
-        <ErrorCause cause={cause.cause} dialogResizerRef={dialogResizerRef} />
-      )}
+      {cause.cause && <ErrorCause cause={cause.cause} />}
 
       {'aggregateErrors' in cause && cause.aggregateErrors !== null && (
-        <ErrorAggregateErrors
-          errors={cause.aggregateErrors}
-          dialogResizerRef={dialogResizerRef}
-        />
+        <ErrorAggregateErrors errors={cause.aggregateErrors} />
       )}
     </div>
   )
@@ -89,8 +84,7 @@ export const styles = `
   }
 
   .error-cause-message {
-    margin: 0;
-    margin-left: 4px;
+    margin: 0 0 16px 4px;
     color: var(--color-red-900);
     font-weight: 500;
     font-size: var(--size-16);

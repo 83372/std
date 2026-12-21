@@ -1,6 +1,7 @@
 import spawn from 'cross-spawn'
 import { Span } from 'next/dist/trace'
 import { NextInstance } from './base'
+import { PHASE_DEVELOPMENT_SERVER } from 'next/constants'
 import { retry, waitFor } from 'next-test-utils'
 import stripAnsi from 'strip-ansi'
 import { quote as shellQuote } from 'shell-quote'
@@ -10,6 +11,10 @@ export class NextDevInstance extends NextInstance {
 
   public get buildId() {
     return 'development'
+  }
+
+  protected get configPhase() {
+    return PHASE_DEVELOPMENT_SERVER
   }
 
   public async setup(parentSpan: Span) {
@@ -61,24 +66,6 @@ export class NextDevInstance extends NextInstance {
     return buildArgs
   }
 
-  private getSpawnOpts(
-    env?: Record<string, string>
-  ): import('child_process').SpawnOptions {
-    return {
-      cwd: this.testDir,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      shell: false,
-      env: {
-        ...process.env,
-        ...this.env,
-        ...env,
-        NODE_ENV: this.env.NODE_ENV || ('' as any),
-        PORT: this.forcedPort || '0',
-        __NEXT_TEST_MODE: 'e2e',
-      },
-    }
-  }
-
   public async build(
     options: { env?: Record<string, string>; args?: string[] } = {}
   ) {
@@ -88,7 +75,7 @@ export class NextDevInstance extends NextInstance {
       )
     }
 
-    return new Promise<{
+    const result = await new Promise<{
       exitCode: NodeJS.Signals | number | null
       cliOutput: string
     }>((resolve) => {
@@ -110,7 +97,9 @@ export class NextDevInstance extends NextInstance {
         })
       })
 
-      this.childProcess.on('exit', (code, signal) => {
+      // Unlike `exit`, `close` fires after the stdio streams have closed, so
+      // the output (and the Rust panic check below) is complete.
+      this.childProcess.on('close', (code, signal) => {
         this.childProcess = undefined
         resolve({
           exitCode: signal || code,
@@ -118,9 +107,11 @@ export class NextDevInstance extends NextInstance {
         })
       })
     })
+    this.throwOnRustPanics('next build')
+    return result
   }
 
-  public async start() {
+  public async start(options: { env?: Record<string, string> } = {}) {
     if (this.childProcess) {
       throw new Error('next already started')
     }
@@ -128,6 +119,8 @@ export class NextDevInstance extends NextInstance {
     const useTurbo =
       !process.env.NEXT_TEST_WASM &&
       !process.env.NEXT_TEST_WASM_AFTER_JEST &&
+      // TODO(as-any): pre-existing cast, not yet reviewed
+      // eslint-disable-next-line @next/internal/no-as-any
       ((this as any).turbo || (this as any).experimentalTurbo)
 
     let startArgs = [
@@ -161,6 +154,9 @@ export class NextDevInstance extends NextInstance {
           env: {
             ...process.env,
             ...this.env,
+            ...options.env,
+            // TODO(as-any): pre-existing cast, not yet reviewed
+            // eslint-disable-next-line @next/internal/no-as-any
             NODE_ENV: this.env.NODE_ENV || ('' as any),
             PORT: this.forcedPort || '0',
             __NEXT_TEST_MODE: 'e2e',
@@ -168,6 +164,7 @@ export class NextDevInstance extends NextInstance {
         })
 
         this._cliOutput = ''
+        this.rustPanicCheckedLength = 0
 
         this.childProcess.stdout!.on('data', (chunk) => {
           const msg = chunk.toString()

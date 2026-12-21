@@ -31,6 +31,8 @@ pub struct TurboFn<'a> {
     exposed_inputs: Vec<Input>,
     /// Should we return `OperationVc` and require that all arguments are `NonLocalValue`s?
     operation: bool,
+    /// Do calls run the body inside the calling task? See [`FunctionArguments::plain`].
+    plain: bool,
 }
 
 #[derive(Debug)]
@@ -207,6 +209,7 @@ impl TurboFn<'_> {
             is_self_used,
             exposed_inputs,
             operation: args.operation.is_some(),
+            plain: args.plain.is_some(),
             inline_ident,
         })
     }
@@ -238,6 +241,15 @@ impl TurboFn<'_> {
             self.operation
                 .then(|| parse_quote!(turbo_tasks::OperationVc)),
         );
+
+        if self.plain {
+            // The body runs when the returned future is polled, so callers `.await?` the result.
+            return quote! {
+                fn #ident(#(#exposed_inputs),*) -> impl ::std::future::Future<
+                    Output = turbo_tasks::Result<#new_output>
+                > + ::std::marker::Send
+            };
+        }
 
         quote! {
             fn #ident(#(#exposed_inputs),*) -> #new_output
@@ -445,52 +457,89 @@ impl TurboFn<'_> {
     pub fn filter_trait_call_args(&self) -> Option<FilterTraitCallArgsTokens> {
         // we only need to do this on trait methods, but we're doing it on all methods because we
         // don't know if we're a trait method or not (we could pass this information down)
-        if self.is_method() {
-            let inline_input_idents: Vec<_> = self.inline_input_idents().collect();
-            if inline_input_idents.len() != self.exposed_inputs.len() {
-                let exposed_input_idents: Vec<_> = self.exposed_input_idents().collect();
-                let exposed_input_types: Vec<_> = self.exposed_input_types().collect();
-                return Some(FilterTraitCallArgsTokens {
-                    filter_owned: quote! {
-                        |magic_any| {
-                            let (#(#exposed_input_idents,)*) =
-                                *turbo_tasks::macro_helpers
-                                    ::downcast_args_owned::<(#(#exposed_input_types,)*)>(magic_any);
-                            ::std::boxed::Box::new((#(#inline_input_idents,)*))
-                        }
-                    },
-                    filter_and_resolve: quote! {
-                        |magic_any| {
-                            Box::pin(async move {
-                                let (#(#exposed_input_idents,)*) = turbo_tasks::macro_helpers
-                                    ::downcast_args_ref::<(#(#exposed_input_types,)*)>(magic_any);
-                                let resolved = (#(
-                                    <_ as turbo_tasks::TaskInput>::resolve_input(
-                                        #inline_input_idents
-                                    ).await?,
-                                )*);
-                                Ok(
-                                    ::std::boxed::Box::new(resolved)
-                                    as ::std::boxed::Box<dyn turbo_tasks::MagicAny>
-                                )
-                            })
-                        }
-                    },
-                });
-            }
+        if !self.is_method() {
+            return None;
         }
-        None
+        let inline_input_idents: Vec<_> = self.inline_input_idents().collect();
+        if inline_input_idents.len() == self.exposed_inputs.len() {
+            return None;
+        }
+        let exposed_input_idents: Vec<_> = self.exposed_input_idents().collect();
+        let exposed_input_types: Vec<_> = self.exposed_input_types().collect();
+        if self.plain {
+            // A plain function doesn't create a task, but skipping the unused arguments still
+            // saves resolving them, and the dependencies that resolving them would add.
+            return Some(FilterTraitCallArgsTokens::Plain {
+                filter_resolve_and_execute: quote! {
+                    |
+                        native_fn: &'static turbo_tasks::macro_helpers::NativeFunction,
+                        this: Option<turbo_tasks::RawVc>,
+                        dyn_task_inputs: &dyn turbo_tasks::DynTaskInputs,
+                    | {
+                        Box::pin(async move {
+                            let (#(#exposed_input_idents,)*) = turbo_tasks::macro_helpers
+                                ::downcast_args_ref::<(#(#exposed_input_types,)*)>(dyn_task_inputs);
+                            let resolved = (#(
+                                <_ as turbo_tasks::TaskInput>::resolve_input(
+                                    #inline_input_idents
+                                ).await?,
+                            )*);
+                            native_fn.execute(this, &resolved).await
+                        })
+                    }
+                },
+            });
+        }
+        Some(FilterTraitCallArgsTokens::Task {
+            filter_owned: quote! {
+                |
+                    arg: &mut dyn turbo_tasks::DynTaskInputsStorage,
+                    call: turbo_tasks::macro_helpers::FilteredArgsCallback<'_>,
+                | {
+                    let (#(#exposed_input_idents,)*) =
+                        turbo_tasks::macro_helpers
+                            ::downcast_stack_args_owned::<(#(#exposed_input_types,)*)>(arg);
+
+                    let inline = (#(#inline_input_idents,)*);
+                    let resolved =
+                        turbo_tasks::macro_helpers::input_resolution(&inline);
+                    call(
+                        resolved,
+                        &mut turbo_tasks::StackDynTaskInputsStorage::new(inline),
+                    )
+                }
+            },
+            filter_and_resolve: quote! {
+                |
+                    dyn_task_inputs: &dyn turbo_tasks::DynTaskInputs,
+                    call: turbo_tasks::macro_helpers::ResolvedArgsCallback<'_>,
+                | {
+                    Box::pin(async move {
+                        let (#(#exposed_input_idents,)*) = turbo_tasks::macro_helpers
+                            ::downcast_args_ref::<(#(#exposed_input_types,)*)>(dyn_task_inputs);
+                        let resolved = (#(
+                            <_ as turbo_tasks::TaskInput>::resolve_input(
+                                #inline_input_idents
+                            ).await?,
+                        )*);
+                        Ok(call(
+                            &mut turbo_tasks::StackDynTaskInputsStorage::new(resolved),
+                        ))
+                    })
+                }
+            },
+        })
     }
 
     pub fn persistence(&self) -> impl ToTokens {
         quote! {
-            turbo_tasks::macro_helpers::get_persistence_from_inputs(&*inputs)
+            turbo_tasks::macro_helpers::get_persistence_from_inputs(&inputs)
         }
     }
 
     pub fn persistence_with_this(&self) -> impl ToTokens {
         quote! {
-            turbo_tasks::macro_helpers::get_persistence_from_inputs_and_this(this, &*inputs)
+            turbo_tasks::macro_helpers::get_persistence_from_inputs_and_this(this, &inputs)
         }
     }
 
@@ -549,20 +598,50 @@ impl TurboFn<'_> {
         let output = &self.output;
         let assertions = self.get_assertions();
         let inputs = self.exposed_input_idents();
+        let trait_method = quote! {
+            static TRAIT_METHOD: &'static turbo_tasks::TraitMethod = &#trait_type_ident
+                .methods[turbo_tasks::macro_helpers::index_of_method_name(
+                    #trait_type_ident.methods,
+                    stringify!(#ident),
+                )];
+        };
+        if self.plain {
+            return quote! {
+                {
+                    #assertions
+                    let inputs = (#(#inputs,)*);
+                    let this = #converted_this;
+                    #trait_method
+                    async move {
+                        Ok(<#output as turbo_tasks::task::TaskOutput>::try_from_raw_vc(
+                            turbo_tasks::macro_helpers::trait_call_plain_function(
+                                TRAIT_METHOD,
+                                this,
+                                inputs,
+                            )
+                            .await?,
+                        ))
+                    }
+                }
+            };
+        }
         let persistence = self.persistence_with_this();
         quote! {
             {
                 #assertions
-                let inputs = std::boxed::Box::new((#(#inputs,)*));
+                let inputs = (#(#inputs,)*);
                 let this = #converted_this;
+                let inputs_resolved =
+                    turbo_tasks::macro_helpers::input_resolution(&inputs);
                 let persistence = #persistence;
-                static TRAIT_METHOD: turbo_tasks::macro_helpers::Lazy<&'static turbo_tasks::TraitMethod> =
-                        turbo_tasks::macro_helpers::Lazy::new(|| #trait_type_ident.get(stringify!(#ident)));
+                let mut arg = turbo_tasks::StackDynTaskInputsStorage::new(inputs);
+                #trait_method
                 <#output as turbo_tasks::task::TaskOutput>::try_from_raw_vc(
                     turbo_tasks::trait_call(
-                        *TRAIT_METHOD,
+                        TRAIT_METHOD,
                         this,
-                        inputs as std::boxed::Box<dyn turbo_tasks::MagicAny>,
+                        &mut arg,
+                        inputs_resolved,
                         persistence,
                     )
                 )
@@ -575,6 +654,29 @@ impl TurboFn<'_> {
         let output = &self.output;
         let inputs = self.inline_input_idents();
         let assertions = self.get_assertions();
+        if self.plain {
+            let this = match self.converted_this() {
+                Some(converted_this) if self.is_self_used => quote! { Some(#converted_this) },
+                _ => quote! { None },
+            };
+            return quote! {
+                {
+                    #assertions
+                    let inputs = (#(#inputs,)*);
+                    let this = #this;
+                    async move {
+                        Ok(<#output as turbo_tasks::task::TaskOutput>::try_from_raw_vc(
+                            turbo_tasks::macro_helpers::call_plain_function(
+                                &#native_function_ident,
+                                this,
+                                inputs,
+                            )
+                            .await?,
+                        ))
+                    }
+                }
+            };
+        }
         let mut block = if self.is_self_used
             && let Some(converted_this) = self.converted_this()
         {
@@ -582,14 +684,18 @@ impl TurboFn<'_> {
             quote! {
                 {
                     #assertions
-                    let inputs = std::boxed::Box::new((#(#inputs,)*));
                     let this = #converted_this;
+                    let inputs = (#(#inputs,)*);
+                    let inputs_resolved =
+                        turbo_tasks::macro_helpers::input_resolution(&inputs);
                     let persistence = #persistence;
+                    let mut arg = turbo_tasks::StackDynTaskInputsStorage::new(inputs);
                     <#output as turbo_tasks::task::TaskOutput>::try_from_raw_vc(
                         turbo_tasks::dynamic_call(
                             &#native_function_ident,
                             Some(this),
-                            inputs as std::boxed::Box<dyn turbo_tasks::MagicAny>,
+                            &mut arg,
+                            inputs_resolved,
                             persistence,
                         )
                     )
@@ -600,13 +706,17 @@ impl TurboFn<'_> {
             quote! {
                 {
                     #assertions
-                    let inputs = std::boxed::Box::new((#(#inputs,)*));
+                    let inputs = (#(#inputs,)*);
+                    let inputs_resolved =
+                        turbo_tasks::macro_helpers::input_resolution(&inputs);
                     let persistence = #persistence;
+                    let mut arg = turbo_tasks::StackDynTaskInputsStorage::new(inputs);
                     <#output as turbo_tasks::task::TaskOutput>::try_from_raw_vc(
                         turbo_tasks::dynamic_call(
                             &#native_function_ident,
                             None,
-                            inputs as std::boxed::Box<dyn turbo_tasks::MagicAny>,
+                            &mut arg,
+                            inputs_resolved,
                             persistence,
                         )
                     )
@@ -728,6 +838,27 @@ pub struct FunctionArguments {
     /// Should the task be marked as a root in the aggregation graph on initial creation?
     /// Root tasks start with aggregation number `u32::MAX`.
     pub root: Option<Span>,
+    /// Should the task be marked as session dependent? Session dependent tasks are re-executed
+    /// when restored from persistent cache because they depend on external state (filesystem,
+    /// environment, network) that may change between sessions.
+    pub session_dependent: Option<Span>,
+    /// Should cell contents produced by this function be omitted from the persistent cache? Use
+    /// this for cheap interning functions whose cells can be recomputed from persisted inputs.
+    pub skip_cell_serialization: Option<Span>,
+    /// Set by `#[turbo_tasks::plain_function]` instead of `#[turbo_tasks::function]`: calls run
+    /// the body inside the calling task, instead of in a task of its own. Only supported on trait
+    /// methods, where it keeps dynamic dispatch without creating a task.
+    pub plain: Option<Span>,
+}
+
+impl FunctionArguments {
+    /// The arguments that affect how a trait item's exposed function is generated.
+    pub fn for_trait_item(&self) -> FunctionArguments {
+        FunctionArguments {
+            plain: self.plain,
+            ..Default::default()
+        }
+    }
 }
 
 impl Parse for FunctionArguments {
@@ -755,11 +886,17 @@ impl Parse for FunctionArguments {
                 ("root", Meta::Path(_)) => {
                     parsed_args.root = Some(meta.span());
                 }
+                ("session_dependent", Meta::Path(_)) => {
+                    parsed_args.session_dependent = Some(meta.span());
+                }
+                ("skip_cell_serialization", Meta::Path(_)) => {
+                    parsed_args.skip_cell_serialization = Some(meta.span());
+                }
                 (_, meta) => {
                     return Err(syn::Error::new_spanned(
                         meta,
                         "unexpected token, expected one of: \"fs\", \"network\", \"operation\", \
-                         or \"root\"",
+                         \"root\", \"session_dependent\", or \"skip_cell_serialization\"",
                     ));
                 }
             }
@@ -902,6 +1039,7 @@ fn expand_vc_return_type(orig_output: &Type, replace_vc: Option<TypePath>) -> Ty
         new_output = match new_output {
             Type::Group(TypeGroup { elem, .. }) => *elem,
             Type::Tuple(TypeTuple { elems, .. }) if elems.is_empty() => {
+                // special case for returning nothing
                 Type::Path(parse_quote!(turbo_tasks::Vc<()>))
             }
             Type::Path(TypePath {
@@ -956,7 +1094,14 @@ fn expand_vc_return_type(orig_output: &Type, replace_vc: Option<TypePath>) -> Ty
                     found_vc = true;
                     break; // Vc is the bottom-most level
                 }
-                if ident == "Result" && args.len() == 1 {
+                if ident == "ResolvedVc" && args.len() == 1 {
+                    let GenericArgument::Type(ty) =
+                        args.first().expect("ResolvedVc<...> type has an argument")
+                    else {
+                        break;
+                    };
+                    Type::Path(parse_quote!(turbo_tasks::Vc<#ty>))
+                } else if ident == "Result" && args.len() == 1 {
                     let GenericArgument::Type(ty) =
                         args.first().expect("Result<...> type has an argument")
                     else {
@@ -976,8 +1121,9 @@ fn expand_vc_return_type(orig_output: &Type, replace_vc: Option<TypePath>) -> Ty
             .span()
             .unwrap()
             .error(
-                "Expected return type to be `turbo_tasks::Vc<T>` or `anyhow::Result<Vc<T>>`. \
-                 Unable to process type.",
+                "Expected return type to be `turbo_tasks::Vc<T>`,  `anyhow::Result<Vc<T>>`, \
+                 `turbo_tasks::ResolvedVc<T>` or `anyhow::Result<ResolvedVc<T>>`. Unable to \
+                 process type.",
             )
             .emit();
     } else if let Some(replace_vc) = replace_vc {
@@ -1070,10 +1216,19 @@ impl DefinitionContext {
     }
 }
 
+/// Generated functors that drop a trait method implementation's unused (`_`-prefixed) arguments
+/// from the trait's argument list.
 #[derive(Debug)]
-pub struct FilterTraitCallArgsTokens {
-    filter_owned: TokenStream,
-    filter_and_resolve: TokenStream,
+pub enum FilterTraitCallArgsTokens {
+    /// See `ArgMeta::filter_owned` and `ArgMeta::filter_and_resolve`.
+    Task {
+        filter_owned: TokenStream,
+        filter_and_resolve: TokenStream,
+    },
+    /// For a `#[turbo_tasks::plain_function]`. See `ArgMeta::filter_resolve_and_execute`.
+    Plain {
+        filter_resolve_and_execute: TokenStream,
+    },
 }
 
 #[derive(Debug)]
@@ -1086,13 +1241,11 @@ pub struct NativeFn {
     pub is_self_used: bool,
     pub filter_trait_call_args: Option<FilterTraitCallArgsTokens>,
     pub is_root: bool,
+    pub is_session_dependent: bool,
+    pub is_skip_cell_serialization: bool,
 }
 
 impl NativeFn {
-    pub fn ty(&self) -> TokenStream {
-        quote! { turbo_tasks::macro_helpers::NativeFunction }
-    }
-
     pub fn definition(&self) -> TokenStream {
         let Self {
             function_global_name,
@@ -1102,6 +1255,8 @@ impl NativeFn {
             is_self_used,
             filter_trait_call_args,
             is_root,
+            is_session_dependent,
+            is_skip_cell_serialization,
         } = self;
 
         let task_fn = if *is_method && *is_self_used {
@@ -1111,16 +1266,25 @@ impl NativeFn {
         };
 
         let arg_meta = if let Some(filter) = filter_trait_call_args {
-            let FilterTraitCallArgsTokens {
-                filter_owned,
-                filter_and_resolve,
-            } = filter;
-            quote! {
-                turbo_tasks::macro_helpers::ArgMeta::with_filter_trait_call_from(
-                    &#task_fn,
-                    #filter_owned,
-                    #filter_and_resolve,
-                )
+            match filter {
+                FilterTraitCallArgsTokens::Task {
+                    filter_owned,
+                    filter_and_resolve,
+                } => quote! {
+                    turbo_tasks::macro_helpers::ArgMeta::with_filter_trait_call_from(
+                        &#task_fn,
+                        Some(#filter_owned),
+                        Some(#filter_and_resolve),
+                    )
+                },
+                FilterTraitCallArgsTokens::Plain {
+                    filter_resolve_and_execute,
+                } => quote! {
+                    turbo_tasks::macro_helpers::ArgMeta::with_plain_function_filter_from(
+                        &#task_fn,
+                        #filter_resolve_and_execute,
+                    )
+                },
             }
         } else {
             quote! {
@@ -1137,6 +1301,8 @@ impl NativeFn {
                     #arg_meta,
                     &#task_fn,
                     #is_root,
+                    #is_session_dependent,
+                    #is_skip_cell_serialization,
                 )
             }
         }
@@ -1174,27 +1340,33 @@ fn is_attribute(attr: &Attribute, name: &str) -> bool {
     }
 }
 
-/// Parses a `turbo_tasks::function` attribute out of the given attributes and then returns the
-/// remaining attributes.
+/// Parses a `turbo_tasks::function` or `turbo_tasks::plain_function` attribute out of the given
+/// attributes and then returns the remaining attributes.
 pub fn split_function_attributes(
     attrs: &[Attribute],
 ) -> (syn::Result<Option<FunctionArguments>>, Vec<&Attribute>) {
     let (func_attrs_vec, attrs): (Vec<_>, Vec<_>) = attrs
         .iter()
-        // TODO(alexkirsz) Replace this with function
-        .partition(|attr| is_attribute(attr, "function"));
-    let func_args = if let Some(func_attr) = func_attrs_vec.first() {
-        if func_attrs_vec.len() == 1 {
-            parse_with_optional_parens::<FunctionArguments>(func_attr).map(Some)
-        } else {
-            Err(syn::Error::new(
-                // Report the error on the second annotation.
-                func_attrs_vec[1].span(),
-                "Only one #[turbo_tasks::function] attribute is allowed per method",
-            ))
-        }
-    } else {
-        Ok(None)
+        .partition(|attr| is_attribute(attr, "function") || is_attribute(attr, "plain_function"));
+    let func_args = match func_attrs_vec[..] {
+        [] => Ok(None),
+        [func_attr] if is_attribute(func_attr, "plain_function") => match &func_attr.meta {
+            Meta::Path(_) => Ok(Some(FunctionArguments {
+                plain: Some(func_attr.span()),
+                ..Default::default()
+            })),
+            meta => Err(syn::Error::new_spanned(
+                meta,
+                "#[turbo_tasks::plain_function] doesn't take arguments",
+            )),
+        },
+        [func_attr] => parse_with_optional_parens::<FunctionArguments>(func_attr).map(Some),
+        [_, second, ..] => Err(syn::Error::new(
+            // Report the error on the second annotation.
+            second.span(),
+            "Only one #[turbo_tasks::function] or #[turbo_tasks::plain_function] attribute is \
+             allowed per method",
+        )),
     };
     (func_args, attrs)
 }

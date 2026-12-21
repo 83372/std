@@ -1,5 +1,5 @@
-export const unstable_instant = { prefetch: 'runtime', samples: [{}] }
-export const unstable_prefetch = 'runtime'
+export const instant = true
+export const prefetch = 'partial'
 
 export default async function Page() {
   return (

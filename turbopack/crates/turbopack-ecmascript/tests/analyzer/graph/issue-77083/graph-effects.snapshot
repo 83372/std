@@ -13,6 +13,8 @@
                         export: Some(
                             "assert",
                         ),
+                        member: None,
+                        namespace_access: None,
                         ast_path: [
                             Program(
                                 Module,
@@ -37,7 +39,7 @@
                             Function(
                                 Body,
                             ),
-                            BlockStmt(
+                            FunctionBody(
                                 Stmts(
                                     0,
                                 ),
@@ -76,6 +78,7 @@
                             ),
                         ],
                         span: 108..114,
+                        usage: Escapes,
                     },
                     Call {
                         func: Member(
@@ -84,6 +87,12 @@
                                 ModuleValue {
                                     module: "./assert",
                                     annotations: None,
+                                    analyze_for_constants: false,
+                                    reference: Some(
+                                        ModuleReferenceIndex(
+                                            2,
+                                        ),
+                                    ),
                                 },
                             ),
                             Constant(
@@ -99,23 +108,21 @@
                                 Constant(
                                     Num(
                                         ConstantNumber(
-                                            TotalOrderF64(
-                                                1.0,
-                                            ),
+                                            1.0,
                                         ),
                                     ),
                                 ),
+                                [],
                             ),
                             Value(
                                 Constant(
                                     Num(
                                         ConstantNumber(
-                                            TotalOrderF64(
-                                                1.0,
-                                            ),
+                                            1.0,
                                         ),
                                     ),
                                 ),
+                                [],
                             ),
                         ],
                         ast_path: [
@@ -142,7 +149,7 @@
                             Function(
                                 Body,
                             ),
-                            BlockStmt(
+                            FunctionBody(
                                 Stmts(
                                     0,
                                 ),
@@ -200,7 +207,7 @@
                             Function(
                                 Body,
                             ),
-                            BlockStmt(
+                            FunctionBody(
                                 Stmts(
                                     0,
                                 ),
@@ -226,42 +233,9 @@
                     },
                 ],
                 range: Exact(
-                    [
-                        Program(
-                            Module,
-                        ),
-                        Module(
-                            Body(
-                                1,
-                            ),
-                        ),
-                        ModuleItem(
-                            Stmt,
-                        ),
-                        Stmt(
-                            Decl,
-                        ),
-                        Decl(
-                            Fn,
-                        ),
-                        FnDecl(
-                            Function,
-                        ),
-                        Function(
-                            Body,
-                        ),
-                        BlockStmt(
-                            Stmts(
-                                0,
-                            ),
-                        ),
-                        Stmt(
-                            Labeled,
-                        ),
-                        LabeledStmt(
-                            Body,
-                        ),
-                    ],
+                    AstPathId(
+                        13,
+                    ),
                 ),
             },
         },
@@ -289,7 +263,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     0,
                 ),
@@ -305,6 +279,8 @@
         export: Some(
             "assert",
         ),
+        member: None,
+        namespace_access: None,
         ast_path: [
             Program(
                 Module,
@@ -329,7 +305,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     1,
                 ),
@@ -362,6 +338,7 @@
             ),
         ],
         span: 201..207,
+        usage: Escapes,
     },
     Call {
         func: Member(
@@ -370,6 +347,12 @@
                 ModuleValue {
                     module: "./assert",
                     annotations: None,
+                    analyze_for_constants: false,
+                    reference: Some(
+                        ModuleReferenceIndex(
+                            2,
+                        ),
+                    ),
                 },
             ),
             Constant(
@@ -385,23 +368,21 @@
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                2.0,
-                            ),
+                            2.0,
                         ),
                     ),
                 ),
+                [],
             ),
             Value(
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                2.0,
-                            ),
+                            2.0,
                         ),
                     ),
                 ),
+                [],
             ),
         ],
         ast_path: [
@@ -428,7 +409,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     1,
                 ),
@@ -460,6 +441,8 @@
         export: Some(
             "assert",
         ),
+        member: None,
+        namespace_access: None,
         ast_path: [
             Program(
                 Module,
@@ -484,7 +467,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     2,
                 ),
@@ -509,6 +492,7 @@
             ),
         ],
         span: 222..228,
+        usage: Escapes,
     },
     Call {
         func: Member(
@@ -517,6 +501,12 @@
                 ModuleValue {
                     module: "./assert",
                     annotations: None,
+                    analyze_for_constants: false,
+                    reference: Some(
+                        ModuleReferenceIndex(
+                            2,
+                        ),
+                    ),
                 },
             ),
             Constant(
@@ -532,23 +522,21 @@
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                3.0,
-                            ),
+                            3.0,
                         ),
                     ),
                 ),
+                [],
             ),
             Value(
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                3.0,
-                            ),
+                            3.0,
                         ),
                     ),
                 ),
+                [],
             ),
         ],
         ast_path: [
@@ -575,7 +563,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     2,
                 ),
@@ -619,7 +607,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     3,
                 ),

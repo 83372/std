@@ -27,7 +27,7 @@ import type { SetupOpts } from '../../../server/lib/router-utils/setup-dev-bundl
 import { deleteCache } from '../../../server/dev/require-cache'
 import { writeFileAtomic } from '../../../lib/fs/write-atomic'
 import getAssetPathFromRoute from '../router/utils/get-asset-path-from-route'
-import { getEntryKey, type EntryKey } from './entry-key'
+import { getEntryKey, splitEntryKey, type EntryKey } from './entry-key'
 import type { CustomRoutes } from '../../../lib/load-custom-routes'
 import { getSortedRoutes } from '../router/utils'
 import { existsSync } from 'fs'
@@ -172,6 +172,10 @@ class ManifestsMap<K, V> {
   values() {
     return this.map.values()
   }
+
+  entries() {
+    return this.map.entries()
+  }
 }
 
 export class TurbopackManifestLoader {
@@ -224,6 +228,16 @@ export class TurbopackManifestLoader {
     this.sriEnabled = sriEnabled
   }
 
+  /**
+   * Serializes a merged manifest: formatted in dev, where it's easier to read
+   * when debugging, and compact for builds to keep the build output small.
+   */
+  private stringifyManifest(manifest: unknown): string {
+    return this.dev
+      ? JSON.stringify(manifest, null, 2)
+      : JSON.stringify(manifest)
+  }
+
   delete(key: EntryKey) {
     this.actionManifests.delete(key)
     this.appPathsManifests.delete(key)
@@ -259,12 +273,19 @@ export class TurbopackManifestLoader {
       other: ActionEntries
     ): void {
       for (const key in other) {
+        const otherEntry = other[key]
         const action = (actionEntries[key] ??= {
           workers: {},
         })
-        action.filename = other[key].filename
-        action.exportedName = other[key].exportedName
-        Object.assign(action.workers, other[key].workers)
+        action.filename = otherEntry.filename
+        action.exportedName = otherEntry.exportedName
+        Object.assign(action.workers, otherEntry.workers)
+        // The durability metadata is keyed by a hash of the metadata itself, so
+        // equal keys have equal metadata and it can be merged without
+        // deduplication.
+        if (otherEntry.durability) {
+          Object.assign((action.durability ??= {}), otherEntry.durability)
+        }
       }
     }
 
@@ -275,10 +296,16 @@ export class TurbopackManifestLoader {
     for (const key in manifest.node) {
       const entry = manifest.node[key]
       entry.workers = sortObjectByKey(entry.workers)
+      if (entry.durability) {
+        entry.durability = sortObjectByKey(entry.durability)
+      }
     }
     for (const key in manifest.edge) {
       const entry = manifest.edge[key]
       entry.workers = sortObjectByKey(entry.workers)
+      if (entry.durability) {
+        entry.durability = sortObjectByKey(entry.durability)
+      }
     }
 
     return manifest
@@ -301,7 +328,7 @@ export class TurbopackManifestLoader {
       'server',
       `${SERVER_REFERENCE_MANIFEST}.js`
     )
-    const json = JSON.stringify(actionManifest, null, 2)
+    const json = this.stringifyManifest(actionManifest)
     this.pendingCacheDeletes.push(actionManifestJsonPath)
     this.pendingCacheDeletes.push(actionManifestJsPath)
     writeFileAtomic(actionManifestJsonPath, json)
@@ -338,7 +365,7 @@ export class TurbopackManifestLoader {
     this.pendingCacheDeletes.push(appPathsManifestPath)
     writeFileAtomic(
       appPathsManifestPath,
-      JSON.stringify(appPathsManifest, null, 2)
+      this.stringifyManifest(appPathsManifest)
     )
   }
 
@@ -359,7 +386,7 @@ export class TurbopackManifestLoader {
     )
     this.pendingCacheDeletes.push(pathJson)
     this.pendingCacheDeletes.push(pathJs)
-    writeFileAtomic(pathJson, JSON.stringify(sriManifest, null, 2))
+    writeFileAtomic(pathJson, this.stringifyManifest(sriManifest))
     writeFileAtomic(
       pathJs,
       `self.__SUBRESOURCE_INTEGRITY_MANIFEST=${JSON.stringify(
@@ -416,12 +443,29 @@ export class TurbopackManifestLoader {
       polyfillFiles: [],
       lowPriorityFiles,
       rootMainFiles: [],
+      rootMainFilesTree: {},
+      pagesChunkGroupBootstrapParams: {},
     }
     for (const m of manifests) {
       Object.assign(manifest.pages, m.pages)
       if (m.rootMainFiles.length) manifest.rootMainFiles = m.rootMainFiles
       // polyfillFiles should always be the same, so we can overwrite instead of actually merging
       if (m.polyfillFiles.length) manifest.polyfillFiles = m.polyfillFiles
+      // Same reasoning: every App Router page emits the identical runtime asset.
+      if (m.externalBrowserRuntimeFile) {
+        manifest.externalBrowserRuntimeFile = m.externalBrowserRuntimeFile
+      }
+      if (m.rootMainFilesTree) {
+        Object.assign(manifest.rootMainFilesTree!, m.rootMainFilesTree)
+      }
+      if (m.pagesChunkGroupBootstrapParams) {
+        Object.assign(
+          manifest.pagesChunkGroupBootstrapParams!,
+          m.pagesChunkGroupBootstrapParams
+        )
+      }
+      if (m.chunkLoadingGlobal)
+        manifest.chunkLoadingGlobal = m.chunkLoadingGlobal
     }
     manifest.pages = sortObjectByKey(manifest.pages) as BuildManifest['pages']
     return manifest
@@ -433,7 +477,7 @@ export class TurbopackManifestLoader {
     sortedPageKeys: string[]
   ): ClientBuildManifest {
     const manifest = {
-      __rewrites: rewrites as any,
+      __rewrites: rewrites,
       sortedPages: sortedPageKeys,
     }
     for (const m of manifests) {
@@ -499,7 +543,7 @@ export class TurbopackManifestLoader {
 
     this.pendingCacheDeletes.push(buildManifestPath)
     this.pendingCacheDeletes.push(middlewareBuildManifestPath)
-    writeFileAtomic(buildManifestPath, JSON.stringify(buildManifest, null, 2))
+    writeFileAtomic(buildManifestPath, this.stringifyManifest(buildManifest))
     writeFileAtomic(
       middlewareBuildManifestPath,
       createEdgeRuntimeManifest(buildManifest)
@@ -520,7 +564,7 @@ export class TurbopackManifestLoader {
     this.pendingCacheDeletes.push(fallbackBuildManifestPath)
     writeFileAtomic(
       fallbackBuildManifestPath,
-      JSON.stringify(fallbackBuildManifest, null, 2)
+      this.stringifyManifest(fallbackBuildManifest)
     )
   }
 
@@ -571,11 +615,39 @@ export class TurbopackManifestLoader {
       rewrites,
       sortedPageKeys
     )
-    const clientBuildManifestJs = `self.__BUILD_MANIFEST = ${JSON.stringify(
-      clientBuildManifest,
-      null,
-      2
-    )};self.__BUILD_MANIFEST_CB && self.__BUILD_MANIFEST_CB()`
+
+    // Expose each route's bootstrap params and the chunk-loading global to the client
+    // so `route-loader` can instantiate a navigated page's entry module. The server
+    // stores params as raw JSON per route.
+    const pageBootstrapParams: Record<string, unknown> = {}
+    let chunkLoadingGlobal: string | undefined
+    for (const [key, m] of this.buildManifests.entries()) {
+      // Only the pages-router `route-loader` reads `__TURBOPACK_PAGE_BOOTSTRAP`. App routes
+      // navigate via flight and never use it, so skip app entries to keep `_buildManifest.js`
+      // (loaded on every page) small.
+      if (splitEntryKey(key).type !== 'pages') continue
+      if (m.chunkLoadingGlobal) chunkLoadingGlobal = m.chunkLoadingGlobal
+      for (const [route, params] of Object.entries(
+        m.pagesChunkGroupBootstrapParams ?? {}
+      )) {
+        pageBootstrapParams[route] = params
+      }
+    }
+
+    // Only emit the bootstrap globals when a route actually inlined its bootstrap (shared runtime
+    // enabled).
+    const hasBootstrapParams = Object.keys(pageBootstrapParams).length > 0
+    const clientBuildManifestJs =
+      `self.__BUILD_MANIFEST = ${this.stringifyManifest(clientBuildManifest)};` +
+      (hasBootstrapParams
+        ? `self.__TURBOPACK_PAGE_BOOTSTRAP = ${JSON.stringify(pageBootstrapParams)};` +
+          (chunkLoadingGlobal
+            ? `self.__TURBOPACK_CHUNK_LOADING_GLOBAL = ${JSON.stringify(
+                chunkLoadingGlobal
+              )};`
+            : '')
+        : '') +
+      `self.__BUILD_MANIFEST_CB && self.__BUILD_MANIFEST_CB()`
 
     writeFileAtomic(
       join(this.distDir, buildManifestPath),
@@ -626,7 +698,7 @@ export class TurbopackManifestLoader {
       return
     }
     const fontManifest = this.mergeFontManifests(this.fontManifests.values())
-    const json = JSON.stringify(fontManifest, null, 2)
+    const json = this.stringifyManifest(fontManifest)
 
     const fontManifestJsonPath = join(
       this.distDir,
@@ -786,17 +858,15 @@ export class TurbopackManifestLoader {
     this.pendingCacheDeletes.push(middlewareManifestPath)
     writeFileAtomic(
       middlewareManifestPath,
-      JSON.stringify(middlewareManifest, null, 2)
+      this.stringifyManifest(middlewareManifest)
     )
 
     // Client middleware manifest This is only used in dev though, packages/next/src/build/index.ts
-    // writes the mainfest again for builds.
+    // writes the manifest again for builds.
     const matchers = middlewareManifest?.middleware['/']?.matchers || []
 
-    const clientMiddlewareManifestJs = `self.__MIDDLEWARE_MATCHERS = ${JSON.stringify(
-      matchers,
-      null,
-      2
+    const clientMiddlewareManifestJs = `self.__MIDDLEWARE_MATCHERS = ${this.stringifyManifest(
+      matchers
     )};self.__MIDDLEWARE_MATCHERS_CB && self.__MIDDLEWARE_MATCHERS_CB()`
 
     this.pendingCacheDeletes.push(clientMiddlewareManifestPath)
@@ -840,7 +910,7 @@ export class TurbopackManifestLoader {
     const pagesManifest = this.mergePagesManifests(this.pagesManifests.values())
     const pagesManifestPath = join(this.distDir, 'server', PAGES_MANIFEST)
     this.pendingCacheDeletes.push(pagesManifestPath)
-    writeFileAtomic(pagesManifestPath, JSON.stringify(pagesManifest, null, 2))
+    writeFileAtomic(pagesManifestPath, this.stringifyManifest(pagesManifest))
   }
 
   writeManifests({

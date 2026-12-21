@@ -3,7 +3,19 @@ import * as inspector from 'inspector'
 import * as Log from '../../build/output/log'
 import { bold, purple, strikethrough } from '../../lib/picocolors'
 import type { ConfiguredExperimentalFeature } from '../config'
-import { experimentalSchema } from '../config-schema'
+import { bundlerName, getBundlerFromEnv } from '../../lib/bundler'
+import {
+  hasCurrentAgentUpgrade,
+  removeAgentUpgradeFiles,
+  writeAgentUpgradeFiles,
+  hasCurrentAgentFeedback,
+  hasCurrentAgentRules,
+  removeAgentFeedbackFiles,
+  removeAgentRulesFiles,
+  writeAgentFeedbackFiles,
+  writeAgentFiles,
+  type AgentFilesResult,
+} from './generate-agent-files'
 
 // Re-export the type for consumers
 export type { ConfiguredExperimentalFeature }
@@ -23,22 +35,9 @@ export function logStartInfo({
   envInfo?: string[]
   logBundler: boolean
 }) {
-  let versionSuffix = ''
-  const parts = []
-
-  if (logBundler) {
-    if (process.env.TURBOPACK) {
-      parts.push('Turbopack')
-    } else if (process.env.NEXT_RSPACK) {
-      parts.push('Rspack')
-    } else {
-      parts.push('webpack')
-    }
-  }
-
-  if (parts.length > 0) {
-    versionSuffix = ` (${parts.join(', ')})`
-  }
+  const versionSuffix = logBundler
+    ? ` (${bundlerName(getBundlerFromEnv())})`
+    : ''
 
   Log.bootstrap(
     `${bold(
@@ -70,15 +69,23 @@ export function logStartInfo({
 export function logExperimentalInfo({
   experimentalFeatures,
   cacheComponents,
+  partialPrefetching,
 }: {
   experimentalFeatures?: ConfiguredExperimentalFeature[]
   cacheComponents?: boolean
+  partialPrefetching?: boolean
 }) {
   if (cacheComponents) {
     Log.bootstrap(`- Cache Components enabled`)
   }
 
+  if (partialPrefetching) {
+    Log.bootstrap(`- Partial Prefetching enabled`)
+  }
+
   if (experimentalFeatures?.length) {
+    const { experimentalSchema } =
+      require('../config-schema') as typeof import('../config-schema')
     Log.bootstrap(`- Experiments (use with caution):`)
     for (const exp of experimentalFeatures) {
       const isValid = Object.prototype.hasOwnProperty.call(
@@ -111,6 +118,52 @@ export function logExperimentalInfo({
 
   // New line after the bootstrap info
   Log.info('')
+}
+
+/**
+ * Keep the agent-rules block in sync with next.config.
+ * Disabling it removes only that managed block.
+ */
+export async function syncAgentRulesForDev(
+  dir: string,
+  enabled: boolean
+): Promise<AgentFilesResult | null> {
+  if (!enabled) return removeAgentRulesFiles(dir)
+  if (hasCurrentAgentRules(dir)) return null
+
+  return writeAgentFiles(dir)
+}
+
+/**
+ * Keep the opt-in agent-feedback block in sync with next.config.
+ * Disabling it removes only that managed block.
+ */
+export async function syncAgentFeedbackForDev(
+  dir: string,
+  enabled: boolean
+): Promise<AgentFilesResult | null> {
+  if (!enabled) return removeAgentFeedbackFiles(dir)
+  if (hasCurrentAgentFeedback(dir)) return null
+
+  return writeAgentFeedbackFiles(dir)
+}
+
+/**
+ * Sync upgrade delegation using the reminder policy independently of agentRules.
+ * Disabling reminders removes only this managed block.
+ */
+export async function syncAgentUpgradeForDev(
+  dir: string,
+  enabled: boolean
+): Promise<AgentFilesResult | null> {
+  if (!enabled) {
+    return removeAgentUpgradeFiles(dir)
+  }
+  if (hasCurrentAgentUpgrade(dir)) {
+    return null
+  }
+
+  return writeAgentUpgradeFiles(dir)
 }
 
 /**

@@ -1,9 +1,9 @@
 import http from 'http'
+import net from 'net'
+import os from 'os'
 import { join } from 'path'
-import webdriver from 'next-webdriver'
-import { createNext, FileRef } from 'e2e-utils'
-import { NextInstance } from 'e2e-utils'
-import { fetchViaHTTP, findPort, retry } from 'next-test-utils'
+import { FileRef, NextInstance, nextTestSetup } from 'e2e-utils'
+import { fetchViaHTTP, fetchViaRawHttp, findPort, retry } from 'next-test-utils'
 
 async function createHostServer() {
   const server = http.createServer((req, res) => {
@@ -28,6 +28,59 @@ async function createHostServer() {
   }
 }
 
+// A host that is neither loopback nor allowlisted, for header-only requests.
+const NON_LOOPBACK_HOST = '192.168.0.10'
+
+const bundledAllowedDevOriginsDoc =
+  'node_modules/next/dist/docs/app/api-reference/config/next-config-js/allowedDevOrigins.md'
+
+// The dev server listens on all interfaces in tests, so it can also be opened
+// through a non-loopback address of this machine. Browsers send that address
+// as the page's origin, which is neither loopback nor allowlisted.
+function getNonLoopbackAddress(): string {
+  for (const addresses of Object.values(os.networkInterfaces())) {
+    for (const address of addresses ?? []) {
+      if (address.family === 'IPv4' && !address.internal) {
+        return address.address
+      }
+    }
+  }
+  throw new Error('Expected a non-loopback IPv4 address for this machine')
+}
+
+// Sends a WebSocket upgrade request and resolves with the raw response head.
+function requestWebSocketUpgrade(
+  appPort: string | number,
+  path: string,
+  origin: string
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(Number(appPort), '127.0.0.1', () => {
+      socket.write(
+        [
+          `GET ${path} HTTP/1.1`,
+          `Host: 127.0.0.1:${appPort}`,
+          'Connection: Upgrade',
+          'Upgrade: websocket',
+          'Sec-WebSocket-Version: 13',
+          'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==',
+          `Origin: ${origin}`,
+          '',
+          '',
+        ].join('\r\n')
+      )
+    })
+    let response = ''
+    socket.setEncoding('utf8')
+    socket.on('data', (chunk) => {
+      response += chunk
+    })
+    socket.on('end', () => resolve(response))
+    socket.on('close', () => resolve(response))
+    socket.on('error', reject)
+  })
+}
+
 function withBasePath(basePath: string, path: string) {
   return `${basePath}${path}`
 }
@@ -44,10 +97,11 @@ function requestInternalDevScript(
   basePath: string,
   options: { referer?: string } = {}
 ) {
-  return fetchViaHTTP(
+  // Global fetch computes the Sec-Fetch-* headers itself and overrides user
+  // values, so these requests use a raw HTTP request.
+  return fetchViaRawHttp(
     appPort,
     withBasePath(basePath, '/_next/static/chunks/pages/_app.js'),
-    undefined,
     {
       headers: {
         ...(options.referer ? { referer: options.referer } : {}),
@@ -65,12 +119,10 @@ function requestInternalDevMiddleware(
 ) {
   return fetchViaHTTP(
     appPort,
-    withBasePath(
-      basePath,
-      '/__nextjs_error_feedback?errorCode=0&wasHelpful=true'
-    ),
+    withBasePath(basePath, '/__nextjs_disable_dev_indicator'),
     undefined,
     {
+      method: 'POST',
       headers: {
         origin,
       },
@@ -96,6 +148,7 @@ async function expectBlockedDevResourceMessage(
   expect(output).toContain(
     'Cross-origin access to Next.js dev resources is blocked by default for safety.'
   )
+  expect(output).toContain(bundledAllowedDevOriginsDoc)
 
   if (options.opaqueOrigin) {
     expect(output).toContain('from a privacy-sensitive or opaque origin')
@@ -123,20 +176,18 @@ async function expectBlockedDevResourceMessage(
 describe.each(['', '/docs'])(
   'allowed-dev-origins, basePath: %p',
   (basePath: string) => {
-    let next: NextInstance
-
     describe('default blocking', () => {
-      beforeAll(async () => {
-        next = await createNext({
-          files: {
-            pages: new FileRef(join(__dirname, 'misc/pages')),
-            public: new FileRef(join(__dirname, 'misc/public')),
-          },
-          nextConfig: {
-            basePath,
-          },
-        })
+      const { next } = nextTestSetup({
+        files: {
+          pages: new FileRef(join(__dirname, 'misc/pages')),
+          public: new FileRef(join(__dirname, 'misc/public')),
+        },
+        nextConfig: {
+          basePath,
+        },
+      })
 
+      beforeAll(async () => {
         // render 404 page to generate
         // "/_next/static/chunks/pages/_app.js"
         // we need this because not found static assets
@@ -152,7 +203,6 @@ describe.each(['', '/docs'])(
           expect(res.status).toBe(200)
         })
       })
-      afterAll(() => next.destroy())
 
       it('should block WebSocket from cross-site', async () => {
         const { server, port } = await createHostServer()
@@ -172,11 +222,9 @@ describe.each(['', '/docs'])(
               })
             })()`
 
-          // ensure direct port with mismatching port is blocked
-          const browser = await webdriver(`http://127.0.0.1:${port}`, '/about')
-          await browser.eval(websocketSnippet)
-          await retry(async () => {
-            expect(await browser.elementByCss('#status').text()).toBe('error')
+          const browser = await next.browser('/about', {
+            baseUrl: `http://127.0.0.1:${port}`,
+            permissions: ['local-network-access'],
           })
 
           // ensure different host is blocked
@@ -198,14 +246,14 @@ describe.each(['', '/docs'])(
       it('should block loading scripts from cross-site', async () => {
         const port = await findPort()
 
-        const mismatchedPortRes = await requestInternalDevScript(
+        const nonLoopbackRes = await requestInternalDevScript(
           next.appPort,
           basePath,
           {
-            referer: `http://127.0.0.1:${port}/about`,
+            referer: `http://${NON_LOOPBACK_HOST}:${port}/about`,
           }
         )
-        expect(mismatchedPortRes.status).toBe(403)
+        expect(nonLoopbackRes.status).toBe(403)
 
         const differentHostRes = await requestInternalDevScript(
           next.appPort,
@@ -228,12 +276,12 @@ describe.each(['', '/docs'])(
       it('should block loading internal middleware from cross-site', async () => {
         const port = await findPort()
 
-        const mismatchedPortRes = await requestInternalDevMiddleware(
+        const nonLoopbackRes = await requestInternalDevMiddleware(
           next.appPort,
           basePath,
-          `http://127.0.0.1:${port}`
+          `http://${NON_LOOPBACK_HOST}:${port}`
         )
-        expect(mismatchedPortRes.status).toBe(403)
+        expect(nonLoopbackRes.status).toBe(403)
 
         const differentHostRes = await requestInternalDevMiddleware(
           next.appPort,
@@ -243,8 +291,114 @@ describe.each(['', '/docs'])(
         expect(differentHostRes.status).toBe(403)
 
         await expectBlockedDevResourceMessage(next, {
-          resourcePath: withBasePath(basePath, '/__nextjs_error_feedback'),
+          resourcePath: withBasePath(
+            basePath,
+            '/__nextjs_disable_dev_indicator'
+          ),
           source: 'example.vercel.sh',
+        })
+      })
+
+      it('should reject blocked WebSocket upgrades with an HTTP 403 response', async () => {
+        const response = await requestWebSocketUpgrade(
+          next.appPort,
+          withBasePath(basePath, '/_next/hmr'),
+          'https://example.vercel.sh'
+        )
+        expect(response).toMatch(/^HTTP\/1\.1 403 Forbidden\r\n/)
+      })
+
+      it('should connect HMR when the dev server is opened at 127.0.0.1', async () => {
+        const browser = await next.browser(withBasePath(basePath, '/about'), {
+          baseUrl: `http://127.0.0.1:${next.appPort}`,
+        })
+
+        await retry(async () => {
+          const logs = await browser.log()
+          expect(logs).toContainEqual({
+            source: 'log',
+            message: '[HMR] connected',
+          })
+        })
+        expect(await browser.eval('window.__NEXT_HYDRATED')).toBe(true)
+        expect(next.cliOutput).not.toContain('from "127.0.0.1"')
+      })
+
+      it('should allow dev WebSocket from a page served on another loopback port', async () => {
+        const { server, port } = await createHostServer()
+        try {
+          const browser = await next.browser('/about', {
+            baseUrl: `http://127.0.0.1:${port}`,
+            permissions: ['local-network-access'],
+          })
+          await browser.eval(`(() => {
+            const statusEl = document.createElement('p')
+            statusEl.id = 'status'
+            document.querySelector('body').appendChild(statusEl)
+
+            const ws = new WebSocket("${next.url}${withBasePath(basePath, '/_next/hmr')}")
+
+            ws.addEventListener('error', () => {
+              statusEl.innerText = 'error'
+            })
+            ws.addEventListener('open', () => {
+              statusEl.innerText = 'connected'
+            })
+          })()`)
+          await retry(async () => {
+            expect(await browser.elementByCss('#status').text()).toBe(
+              'connected'
+            )
+          })
+        } finally {
+          server.close()
+        }
+      })
+
+      it('should allow requests from loopback IP origins', async () => {
+        const port = await findPort()
+
+        for (const host of ['127.0.0.1', '[::1]']) {
+          const middlewareRes = await requestInternalDevMiddleware(
+            next.appPort,
+            basePath,
+            `http://${host}:${port}`
+          )
+          expect(middlewareRes.status).toBe(204)
+
+          const scriptRes = await requestInternalDevScript(
+            next.appPort,
+            basePath,
+            { referer: `http://${host}:${port}/about` }
+          )
+          expect(scriptRes.status).toBe(200)
+        }
+
+        expect(next.cliOutput).not.toContain('from "127.0.0.1"')
+        expect(next.cliOutput).not.toContain('from "[::1]"')
+      })
+
+      it('should log a browser console error when the HMR connection is blocked', async () => {
+        const host = getNonLoopbackAddress()
+        const browser = await next.browser(withBasePath(basePath, '/about'), {
+          baseUrl: `http://${host}:${next.appPort}`,
+        })
+
+        await retry(async () => {
+          const logs = await browser.log()
+          const errors = logs.filter(
+            (log) =>
+              log.source === 'error' &&
+              log.message.includes('allowedDevOrigins')
+          )
+          expect(errors).toHaveLength(1)
+          expect(errors[0].message).toContain(`"${host}"`)
+          expect(errors[0].message).toContain(bundledAllowedDevOriginsDoc)
+        })
+
+        await expectBlockedDevResourceMessage(next, {
+          resourcePath: withBasePath(basePath, '/_next/hmr'),
+          source: host,
         })
       })
 
@@ -266,18 +420,18 @@ describe.each(['', '/docs'])(
     })
 
     describe('configured but not allowlisted origins', () => {
-      beforeAll(async () => {
-        next = await createNext({
-          files: {
-            pages: new FileRef(join(__dirname, 'misc/pages')),
-            public: new FileRef(join(__dirname, 'misc/public')),
-          },
-          nextConfig: {
-            basePath,
-            allowedDevOrigins: ['127.0.0.1'],
-          },
-        })
+      const { next } = nextTestSetup({
+        files: {
+          pages: new FileRef(join(__dirname, 'misc/pages')),
+          public: new FileRef(join(__dirname, 'misc/public')),
+        },
+        nextConfig: {
+          basePath,
+          allowedDevOrigins: [NON_LOOPBACK_HOST],
+        },
+      })
 
+      beforeAll(async () => {
         await next.render(withBasePath(basePath, '/404'))
 
         await retry(async () => {
@@ -288,7 +442,6 @@ describe.each(['', '/docs'])(
           expect(res.status).toBe(200)
         })
       })
-      afterAll(() => next.destroy())
 
       it('should block websocket requests from configured but non-allowlisted hosts', async () => {
         const { server, port } = await createHostServer()
@@ -308,7 +461,10 @@ describe.each(['', '/docs'])(
               })
             })()`
 
-          const browser = await webdriver(`http://127.0.0.1:${port}`, '/about')
+          const browser = await next.browser('/about', {
+            baseUrl: `http://127.0.0.1:${port}`,
+            permissions: ['local-network-access'],
+          })
           await browser.get(`https://example.vercel.sh/`)
           await browser.eval(websocketSnippet)
           await retry(async () => {
@@ -328,18 +484,18 @@ describe.each(['', '/docs'])(
     })
 
     describe('configured allowed origins', () => {
-      beforeAll(async () => {
-        next = await createNext({
-          files: {
-            pages: new FileRef(join(__dirname, 'misc/pages')),
-            public: new FileRef(join(__dirname, 'misc/public')),
-          },
-          nextConfig: {
-            basePath,
-            allowedDevOrigins: ['127.0.0.1', 'example.vercel.sh'],
-          },
-        })
+      const { next } = nextTestSetup({
+        files: {
+          pages: new FileRef(join(__dirname, 'misc/pages')),
+          public: new FileRef(join(__dirname, 'misc/public')),
+        },
+        nextConfig: {
+          basePath,
+          allowedDevOrigins: [NON_LOOPBACK_HOST, 'example.vercel.sh'],
+        },
+      })
 
+      beforeAll(async () => {
         // render 404 page to generate
         // "/_next/static/chunks/pages/_app.js"
         // since we haven't built any paths by this point
@@ -355,7 +511,6 @@ describe.each(['', '/docs'])(
           expect(res.status).toBe(200)
         })
       })
-      afterAll(() => next.destroy())
 
       it('should allow dev WebSocket from configured cross-site', async () => {
         const { server, port } = await createHostServer()
@@ -376,7 +531,10 @@ describe.each(['', '/docs'])(
             })()`
 
           // ensure direct port with mismatching port is allowed when configured
-          const browser = await webdriver(`http://127.0.0.1:${port}`, '/about')
+          const browser = await next.browser('/about', {
+            baseUrl: `http://127.0.0.1:${port}`,
+            permissions: ['local-network-access'],
+          })
           await browser.eval(websocketSnippet)
           await retry(async () => {
             expect(await browser.elementByCss('#status').text()).toBe(
@@ -400,14 +558,14 @@ describe.each(['', '/docs'])(
       it('should allow loading scripts from configured cross-site', async () => {
         const port = await findPort()
 
-        const mismatchedPortRes = await requestInternalDevScript(
+        const configuredHostRes = await requestInternalDevScript(
           next.appPort,
           basePath,
           {
-            referer: `http://127.0.0.1:${port}/about`,
+            referer: `http://${NON_LOOPBACK_HOST}:${port}/about`,
           }
         )
-        expect(mismatchedPortRes.status).toBe(200)
+        expect(configuredHostRes.status).toBe(200)
 
         const differentHostRes = await requestInternalDevScript(
           next.appPort,
@@ -435,12 +593,12 @@ describe.each(['', '/docs'])(
       it('should allow loading internal middleware from configured cross-site', async () => {
         const port = await findPort()
 
-        const mismatchedPortRes = await requestInternalDevMiddleware(
+        const configuredHostRes = await requestInternalDevMiddleware(
           next.appPort,
           basePath,
-          `http://127.0.0.1:${port}`
+          `http://${NON_LOOPBACK_HOST}:${port}`
         )
-        expect(mismatchedPortRes.status).toBe(204)
+        expect(configuredHostRes.status).toBe(204)
 
         const differentHostRes = await requestInternalDevMiddleware(
           next.appPort,
@@ -453,7 +611,10 @@ describe.each(['', '/docs'])(
       it('should load images regardless of allowed origins', async () => {
         const { server, port } = await createHostServer()
         try {
-          const browser = await webdriver(`http://127.0.0.1:${port}`, '/about')
+          const browser = await next.browser('/about', {
+            baseUrl: `http://127.0.0.1:${port}`,
+            permissions: ['local-network-access'],
+          })
 
           const imageSnippet = `(() => {
             const statusEl = document.createElement('p')
@@ -517,7 +678,10 @@ describe.each(['', '/docs'])(
         })
 
         try {
-          const browser = await webdriver(`http://127.0.0.1:${port}`, '/')
+          const browser = await next.browser('/', {
+            baseUrl: `http://127.0.0.1:${port}`,
+            permissions: ['local-network-access'],
+          })
 
           await retry(async () => {
             expect(await browser.elementByCss('#status').text()).toBe('error')

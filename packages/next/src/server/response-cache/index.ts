@@ -1,10 +1,15 @@
+import type { ResponseCacheOwner } from '../lib/route-cache-key'
 import type {
-  ResponseCacheEntry,
+  ResponseCacheResult,
   ResponseGenerator,
   ResponseCacheBase,
   IncrementalResponseCacheEntry,
   IncrementalResponseCache,
+  GetIncrementalResponseCacheContext,
+  GetIncrementalImageCacheContext,
 } from './types'
+import { IncrementalCacheKind } from './types'
+import { InvariantError } from '../../shared/lib/invariant-error'
 
 import { Batcher } from '../../lib/batcher'
 import { LRUCache } from '../lib/lru-cache'
@@ -16,6 +21,12 @@ import {
   toResponseCacheEntry,
 } from './utils'
 import type { RouteKind } from '../route-kind'
+import type { PrerenderFailure } from '../render-result'
+
+type IncrementalResponseCacheResult =
+  | IncrementalResponseCacheEntry
+  | PrerenderFailure
+  | null
 
 /**
  * Parses an environment variable as a positive integer, returning the fallback
@@ -71,7 +82,7 @@ const TTL_SENTINEL = '__ttl_sentinel__'
  * Entry stored in the LRU cache.
  */
 type CacheEntry = {
-  entry: IncrementalResponseCacheEntry | null
+  entry: IncrementalResponseCacheResult
   /**
    * TTL expiration timestamp in milliseconds. Used as a fallback for
    * cache hit validation when providers don't send x-invocation-id.
@@ -105,9 +116,12 @@ function extractInvocationID(compoundKey: string): string | undefined {
 export * from './types'
 
 export default class ResponseCache implements ResponseCacheBase {
+  // The get and revalidate batchers share pending renders across invocation
+  // IDs, including failures. Invocation IDs scope reuse of completed results in
+  // the LRU below.
   private readonly getBatcher = Batcher.create<
     { key: string; isOnDemandRevalidate: boolean },
-    IncrementalResponseCacheEntry | null,
+    IncrementalResponseCacheResult,
     string
   >({
     // Ensure on-demand revalidate doesn't block normal requests, it should be
@@ -122,7 +136,7 @@ export default class ResponseCache implements ResponseCacheBase {
 
   private readonly revalidateBatcher = Batcher.create<
     string,
-    IncrementalResponseCacheEntry | null
+    IncrementalResponseCacheResult
   >({
     // We wait to do any async work until after we've added our promise to
     // `pendingResponses` to ensure that any any other calls will reuse the
@@ -159,12 +173,24 @@ export default class ResponseCache implements ResponseCacheBase {
   // be dynamic here
   private minimal_mode?: boolean
 
-  constructor(
-    minimal_mode: boolean,
-    maxSize: number = DEFAULT_MAX_SIZE,
-    ttl: number = DEFAULT_TTL_MS
-  ) {
-    this.minimal_mode = minimal_mode
+  private readonly route: ResponseCacheOwner | 'image'
+
+  constructor({
+    minimalMode,
+    route,
+    maxSize = DEFAULT_MAX_SIZE,
+    ttl = DEFAULT_TTL_MS,
+  }: {
+    minimalMode: boolean
+    route: ResponseCacheOwner | 'image'
+    maxSize?: number
+    ttl?: number
+  }) {
+    if (!route) {
+      throw new InvariantError('Response cache requires a source route')
+    }
+    this.route = route
+    this.minimal_mode = minimalMode
     this.maxSize = maxSize
     this.ttl = ttl
 
@@ -210,18 +236,28 @@ export default class ResponseCache implements ResponseCacheBase {
       waitUntil?: (prom: Promise<any>) => void
 
       /**
-       * The invocation ID from the infrastructure. Used to scope the
-       * in-memory cache to a single revalidation request in minimal mode.
+       * The invocation ID from the infrastructure. Used to scope the in-memory
+       * cache to a single revalidation request in minimal mode. Concurrent
+       * invocations can still share a pending render through the batchers.
        */
       invocationID?: string
+
+      /**
+       * Concurrent callers share the response generator, so its `signal` only
+       * aborts once every caller waiting on it has aborted. Callers still get
+       * the generator's result or rejection, and a result that finishes
+       * despite the abort is still cached.
+       */
+      signal?: AbortSignal
     }
-  ): Promise<ResponseCacheEntry | null> {
+  ): Promise<ResponseCacheResult> {
     // If there is no key for the cache, we can't possibly look this up in the
     // cache so just return the result of the response generator.
     if (!key) {
       return responseGenerator({
         hasResolved: false,
         previousCacheEntry: null,
+        signal: context.signal,
       })
     }
 
@@ -234,12 +270,18 @@ export default class ResponseCache implements ResponseCacheBase {
         // With invocationID: exact match found - always a hit
         // With TTL mode: must check expiration
         if (context.invocationID !== undefined) {
-          return toResponseCacheEntry(cachedItem.entry)
+          return cachedItem.entry !== null && 'error' in cachedItem.entry
+            ? cachedItem.entry
+            : toResponseCacheEntry(cachedItem.entry)
         }
 
-        // TTL mode: check expiration
+        // TTL entries can be reused by unrelated requests. Exclude failures so
+        // those requests can retry instead of receiving a cached error.
         const now = Date.now()
-        if (cachedItem.expiresAt > now) {
+        if (
+          (cachedItem.entry === null || !('error' in cachedItem.entry)) &&
+          cachedItem.expiresAt > now
+        ) {
           return toResponseCacheEntry(cachedItem.entry)
         }
 
@@ -266,13 +308,13 @@ export default class ResponseCache implements ResponseCacheBase {
       isRoutePPREnabled = false,
       isPrefetch = false,
       waitUntil,
-      routeKind,
       invocationID,
+      signal,
     } = context
 
     const response = await this.getBatcher.batch(
       { key, isOnDemandRevalidate },
-      ({ resolve }) => {
+      ({ resolve, signal: batchSignal }) => {
         const promise = this.handleGet(
           key,
           responseGenerator,
@@ -282,8 +324,8 @@ export default class ResponseCache implements ResponseCacheBase {
             isFallback,
             isRoutePPREnabled,
             isPrefetch,
-            routeKind,
             invocationID,
+            signal: batchSignal,
           },
           resolve
         )
@@ -292,10 +334,28 @@ export default class ResponseCache implements ResponseCacheBase {
         if (waitUntil) waitUntil(promise)
 
         return promise
-      }
+      },
+      signal
     )
 
-    return toResponseCacheEntry(response)
+    // In minimal mode, each caller with an invocation ID stores the shared
+    // failure under its own ID for reuse by related requests. Callers without
+    // an invocation ID receive the failure but do not store it in the LRU.
+    if (
+      this.minimal_mode &&
+      response &&
+      ('error' in response ? invocationID !== undefined : response.cacheControl)
+    ) {
+      const cacheKey = createCacheKey(key, invocationID)
+      this.cache.set(cacheKey, {
+        entry: response,
+        expiresAt: Date.now() + this.ttl,
+      })
+    }
+
+    return response !== null && 'error' in response
+      ? response
+      : toResponseCacheEntry(response)
   }
 
   /**
@@ -316,11 +376,11 @@ export default class ResponseCache implements ResponseCacheBase {
       isFallback: boolean
       isRoutePPREnabled: boolean
       isPrefetch: boolean
-      routeKind: RouteKind
       invocationID: string | undefined
+      signal: AbortSignal | undefined
     },
-    resolve: (value: IncrementalResponseCacheEntry | null) => void
-  ): Promise<IncrementalResponseCacheEntry | null> {
+    resolve: (value: IncrementalResponseCacheResult) => void
+  ): Promise<IncrementalResponseCacheResult> {
     let previousIncrementalCacheEntry: IncrementalResponseCacheEntry | null =
       null
     let resolved = false
@@ -328,14 +388,22 @@ export default class ResponseCache implements ResponseCacheBase {
     try {
       // Get the previous cache entry if not in minimal mode
       previousIncrementalCacheEntry = !this.minimal_mode
-        ? await context.incrementalCache.get(key, {
-            kind: routeKindToIncrementalCacheKind(context.routeKind),
-            isRoutePPREnabled: context.isRoutePPREnabled,
-            isFallback: context.isFallback,
-          })
+        ? await context.incrementalCache.get(
+            key,
+            this.getCacheContext(context.isRoutePPREnabled, context.isFallback)
+          )
         : null
 
-      if (previousIncrementalCacheEntry && !context.isOnDemandRevalidate) {
+      // `isStale === -1` signals that the entry is past its `expire` (either
+      // via an expired tag or, with `cacheLife({ expire })`, past the route's
+      // expire time in the prerender manifest). In that case we must NOT
+      // early-resolve with the stale value — instead we fall through to a
+      // blocking revalidation so the response returned to the user is fresh.
+      if (
+        previousIncrementalCacheEntry &&
+        !context.isOnDemandRevalidate &&
+        previousIncrementalCacheEntry.isStale !== -1
+      ) {
         resolve(previousIncrementalCacheEntry)
         resolved = true
 
@@ -345,18 +413,54 @@ export default class ResponseCache implements ResponseCacheBase {
         }
       }
 
-      // Revalidate the cache entry
-      const incrementalResponseCacheEntry = await this.revalidate(
-        key,
-        context.incrementalCache,
-        context.isRoutePPREnabled,
-        context.isFallback,
-        responseGenerator,
-        previousIncrementalCacheEntry,
-        previousIncrementalCacheEntry !== null && !context.isOnDemandRevalidate,
-        undefined,
-        context.invocationID
-      )
+      // Revalidate the cache entry.
+      //
+      // A prefetch request that missed must run its own response generator
+      // rather than joining an in-flight revalidation through the batcher. A
+      // background revalidation may be regenerating the concrete (non-fallback)
+      // entry for this route — e.g. an ISR fallback-shell upgrade scheduled by
+      // an earlier prefetch sub-request. Joining it would serve that concrete
+      // result to the prefetch instead of the fallback shell, and which segment
+      // wins would depend purely on request timing. Running the generator
+      // directly lets every prefetch segment take the same fallback-shell path,
+      // independent of any concurrent background upgrade.
+      //
+      // Once the callers have the stale entry, the revalidation only fills the
+      // cache, so it isn't aborted.
+      const signal = resolved ? undefined : context.signal
+      const incrementalResponseCacheEntry =
+        context.isPrefetch && previousIncrementalCacheEntry === null
+          ? await this.handleRevalidate(
+              key,
+              context.incrementalCache,
+              context.isRoutePPREnabled,
+              context.isFallback,
+              responseGenerator,
+              previousIncrementalCacheEntry,
+              resolved,
+              signal
+            )
+          : await this.revalidate(
+              key,
+              context.incrementalCache,
+              context.isRoutePPREnabled,
+              context.isFallback,
+              responseGenerator,
+              previousIncrementalCacheEntry,
+              resolved,
+              { signal }
+            )
+
+      if (
+        incrementalResponseCacheEntry !== null &&
+        'error' in incrementalResponseCacheEntry &&
+        resolved
+      ) {
+        // The caller already received the stale entry. Report the background
+        // failure here, as the catch below does for a thrown error.
+        console.error(incrementalResponseCacheEntry.error)
+        return null
+      }
 
       // Handle null response
       if (!incrementalResponseCacheEntry) {
@@ -396,8 +500,9 @@ export default class ResponseCache implements ResponseCacheBase {
    * @param responseGenerator - The response generator to use to generate the response cache entry.
    * @param previousIncrementalCacheEntry - The previous cache entry to use to revalidate the cache entry.
    * @param hasResolved - Whether the response has been resolved.
-   * @param waitUntil - Optional function to register background work.
-   * @param invocationID - The invocation ID for cache key scoping.
+   * @param options.waitUntil - Optional function to register background work.
+   * @param options.signal - The response generator's signal aborts once every
+   * caller waiting on it has aborted.
    * @returns The revalidated cache entry.
    */
   public async revalidate(
@@ -408,26 +513,35 @@ export default class ResponseCache implements ResponseCacheBase {
     responseGenerator: ResponseGenerator,
     previousIncrementalCacheEntry: IncrementalResponseCacheEntry | null,
     hasResolved: boolean,
-    waitUntil?: (prom: Promise<any>) => void,
-    invocationID?: string
+    {
+      waitUntil,
+      signal,
+    }: {
+      waitUntil?: (prom: Promise<any>) => void
+      signal?: AbortSignal
+    } = {}
   ) {
-    return this.revalidateBatcher.batch(key, () => {
-      const promise = this.handleRevalidate(
-        key,
-        incrementalCache,
-        isRoutePPREnabled,
-        isFallback,
-        responseGenerator,
-        previousIncrementalCacheEntry,
-        hasResolved,
-        invocationID
-      )
+    return this.revalidateBatcher.batch(
+      key,
+      ({ signal: batchSignal }) => {
+        const promise = this.handleRevalidate(
+          key,
+          incrementalCache,
+          isRoutePPREnabled,
+          isFallback,
+          responseGenerator,
+          previousIncrementalCacheEntry,
+          hasResolved,
+          batchSignal
+        )
 
-      // We need to ensure background revalidates are passed to waitUntil.
-      if (waitUntil) waitUntil(promise)
+        // We need to ensure background revalidates are passed to waitUntil.
+        if (waitUntil) waitUntil(promise)
 
-      return promise
-    })
+        return promise
+      },
+      signal
+    )
   }
 
   private async handleRevalidate(
@@ -438,75 +552,108 @@ export default class ResponseCache implements ResponseCacheBase {
     responseGenerator: ResponseGenerator,
     previousIncrementalCacheEntry: IncrementalResponseCacheEntry | null,
     hasResolved: boolean,
-    invocationID: string | undefined
-  ) {
+    signal: AbortSignal | undefined
+  ): Promise<IncrementalResponseCacheResult> {
+    let failure: PrerenderFailure
     try {
       // Generate the response cache entry using the response generator.
       const responseCacheEntry = await responseGenerator({
         hasResolved,
         previousCacheEntry: previousIncrementalCacheEntry,
         isRevalidating: true,
+        signal,
       })
       if (!responseCacheEntry) {
         return null
       }
 
-      // Convert the response cache entry to an incremental response cache entry.
-      const incrementalResponseCacheEntry = await fromResponseCacheEntry({
-        ...responseCacheEntry,
-        isMiss: !previousIncrementalCacheEntry,
-      })
+      if ('error' in responseCacheEntry) {
+        failure = responseCacheEntry
+      } else {
+        // Convert the response cache entry to an incremental response cache entry.
+        const incrementalResponseCacheEntry = await fromResponseCacheEntry({
+          ...responseCacheEntry,
+          isMiss: !previousIncrementalCacheEntry,
+        })
 
-      // We want to persist the result only if it has a cache control value
-      // defined.
-      if (incrementalResponseCacheEntry.cacheControl) {
-        if (this.minimal_mode) {
-          // Set TTL expiration for cache hit validation. Entries are validated
-          // by invocationID when available, with TTL as a fallback for providers
-          // that don't send x-invocation-id. Memory is managed by LRU eviction.
-          const cacheKey = createCacheKey(key, invocationID)
-          this.cache.set(cacheKey, {
-            entry: incrementalResponseCacheEntry,
-            expiresAt: Date.now() + this.ttl,
-          })
-        } else {
+        // We want to persist the result only if it has a cache control value
+        // defined. The minimal mode LRU write is handled in get() so that every
+        // caller, including batched invocations, populates the cache.
+        if (incrementalResponseCacheEntry.cacheControl && !this.minimal_mode) {
           await incrementalCache.set(key, incrementalResponseCacheEntry.value, {
+            ...this.getCacheContext(isRoutePPREnabled, isFallback),
             cacheControl: incrementalResponseCacheEntry.cacheControl,
-            isRoutePPREnabled,
-            isFallback,
           })
         }
+
+        return incrementalResponseCacheEntry
       }
-
-      return incrementalResponseCacheEntry
     } catch (err) {
-      // When a path is erroring we automatically re-set the existing cache
-      // with new revalidate and expire times to prevent non-stop retrying.
-      if (previousIncrementalCacheEntry?.cacheControl) {
-        const revalidate = Math.min(
-          Math.max(
-            previousIncrementalCacheEntry.cacheControl.revalidate || 3,
-            3
-          ),
-          30
-        )
-        const expire =
-          previousIncrementalCacheEntry.cacheControl.expire === undefined
-            ? undefined
-            : Math.max(
-                revalidate + 3,
-                previousIncrementalCacheEntry.cacheControl.expire
-              )
-
-        await incrementalCache.set(key, previousIncrementalCacheEntry.value, {
-          cacheControl: { revalidate: revalidate, expire: expire },
+      // An abort isn't a failure, so it shouldn't delay the next attempt
+      if (!signal?.aborted || err !== signal.reason) {
+        // upon failure, delay retries by extending the cache expiration
+        await this.retainPreviousCacheEntry(
+          key,
+          incrementalCache,
           isRoutePPREnabled,
           isFallback,
-        })
+          previousIncrementalCacheEntry
+        )
       }
-
-      // We haven't resolved yet, so let's throw to indicate an error.
       throw err
     }
+
+    await this.retainPreviousCacheEntry(
+      key,
+      incrementalCache,
+      isRoutePPREnabled,
+      isFallback,
+      previousIncrementalCacheEntry
+    )
+    return failure
+  }
+
+  // Retain the previous successful value and delay retries after revalidation
+  // fails.
+  private async retainPreviousCacheEntry(
+    key: string,
+    incrementalCache: IncrementalResponseCache,
+    isRoutePPREnabled: boolean,
+    isFallback: boolean,
+    previousIncrementalCacheEntry: IncrementalResponseCacheEntry | null
+  ): Promise<void> {
+    if (previousIncrementalCacheEntry?.cacheControl) {
+      const revalidate = Math.min(
+        Math.max(previousIncrementalCacheEntry.cacheControl.revalidate || 3, 3),
+        30
+      )
+      const expire =
+        previousIncrementalCacheEntry.cacheControl.expire === undefined
+          ? undefined
+          : Math.max(
+              revalidate + 3,
+              previousIncrementalCacheEntry.cacheControl.expire
+            )
+
+      await incrementalCache.set(key, previousIncrementalCacheEntry.value, {
+        ...this.getCacheContext(isRoutePPREnabled, isFallback),
+        cacheControl: { revalidate: revalidate, expire: expire },
+        ...(this.route === 'image' ? { isRetainedAfterFailure: true } : {}),
+      })
+    }
+  }
+
+  private getCacheContext(
+    isRoutePPREnabled: boolean,
+    isFallback: boolean
+  ): GetIncrementalResponseCacheContext | GetIncrementalImageCacheContext {
+    if (this.route === 'image') {
+      return { kind: IncrementalCacheKind.IMAGE, isFallback: false }
+    }
+    const kind = routeKindToIncrementalCacheKind(this.route.kind)
+    if (kind === IncrementalCacheKind.IMAGE) {
+      throw new InvariantError('Images must use the image response cache')
+    }
+    return { route: this.route, kind, isRoutePPREnabled, isFallback }
   }
 }

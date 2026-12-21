@@ -1,7 +1,7 @@
-import { runNextCommand } from 'next-test-utils'
 import { join } from 'path'
 import { expectedWhenTrailingSlashTrue, getFiles } from './utils'
 import { FileRef, isNextStart, nextTestSetup, PatchedFileRef } from 'e2e-utils'
+import { gate } from 'next-test-utils'
 
 describe('app dir - with output export', () => {
   if (isNextStart) {
@@ -46,27 +46,14 @@ describe('app dir - with output export', () => {
         expect(exitCode).toBe(0)
         expect(await getFiles(join(next.testDir, 'out'))).toEqual([])
 
-        let stdout = ''
-        let stderr = ''
-        let error = undefined
-        try {
-          await runNextCommand(['export'], {
-            cwd: next.testDir,
-            onStdout(msg) {
-              stdout += msg
-            },
-            onStderr(msg) {
-              stderr += msg
-            },
-          })
-        } catch (e) {
-          error = e
-        }
-        expect(error).toBeDefined()
-        expect(stderr).toContain(
+        const result = await next.runCommand(['export'])
+        expect(result.exitCode).not.toBe(0)
+        expect(result.stderr).toContain(
           `\`next export\` has been removed in favor of 'output: export' in next.config.js`
         )
-        expect(stdout).not.toContain('Export successful. Files written to')
+        expect(result.stdout).not.toContain(
+          'Export successful. Files written to'
+        )
         expect(await getFiles(join(next.testDir, 'out'))).toEqual([])
       })
     })
@@ -92,10 +79,15 @@ describe('app dir - with output export', () => {
         let { exitCode } = await next.build()
         expect(exitCode).toBe(0)
         const actualFiles = await getFiles(join(next.testDir, 'output'))
-        expect(actualFiles).toEqual(
-          expect.arrayContaining(expectedWhenTrailingSlashTrue)
+        const cacheComponents = await gate((c) => c.cacheComponents)
+        const expected = expectedWhenTrailingSlashTrue.filter(
+          (file) =>
+            cacheComponents ||
+            typeof file !== 'string' ||
+            !file.endsWith('__next._full.txt')
         )
-        expect(actualFiles).toHaveLength(expectedWhenTrailingSlashTrue.length)
+        expect(actualFiles).toEqual(expect.arrayContaining(expected))
+        expect(actualFiles).toHaveLength(expected.length)
       })
     })
   } else {

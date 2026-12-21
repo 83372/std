@@ -1,9 +1,9 @@
-import { nextTestSetup } from 'e2e-utils'
+import { nextTestSetup, type Playwright } from 'e2e-utils'
 import { check, retry } from 'next-test-utils'
-import { Playwright } from 'next-webdriver'
 import {
   browserConfigWithFixedTime,
   createRequestsListener,
+  expectFullPagePrefetch,
   fastForwardTo,
   getPathname,
 } from './test-utils'
@@ -35,36 +35,12 @@ describe('app dir client cache semantics (default semantics)', () => {
     })
   } else {
     describe('prefetch={true}', () => {
-      let browser: Playwright
-
-      beforeEach(async () => {
-        browser = await next.browser('/', browserConfigWithFixedTime)
-      })
-
       it('should prefetch the full page', async () => {
-        const { getRequests, clearRequests } =
-          await createRequestsListener(browser)
-        await check(() => {
-          return getRequests().some(
-            ([url, didPartialPrefetch]) =>
-              getPathname(url) === '/0' && !didPartialPrefetch
-          )
-            ? 'success'
-            : 'fail'
-        }, 'success')
-
-        clearRequests()
-
-        await browser
-          .elementByCss('[href="/0?timeout=0"]')
-          .click()
-          .waitForElementByCss('#random-number')
-
-        expect(
-          getRequests().every(([url]) => getPathname(url) !== '/0')
-        ).toEqual(true)
+        await expectFullPagePrefetch(next)
       })
+
       it('should re-use the cache for the full page, only for 5 mins', async () => {
+        const browser = await next.browser('/', browserConfigWithFixedTime)
         const randomNumber = await browser
           .elementByCss('[href="/0?timeout=0"]')
           .click()
@@ -95,6 +71,7 @@ describe('app dir client cache semantics (default semantics)', () => {
       })
 
       it('should prefetch again after 5 mins if the link is visible again', async () => {
+        const browser = await next.browser('/', browserConfigWithFixedTime)
         const { getRequests, clearRequests } =
           await createRequestsListener(browser)
 

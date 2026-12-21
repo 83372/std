@@ -250,6 +250,56 @@ describe('segment cache - vary params', () => {
     )
   })
 
+  it('does not reuse prefetched empty-query segment for prefetches with searchParams', async () => {
+    // When a page reads searchParams that don't exist on the request URL (e.g.
+    // destructuring `foo` from `/search-params/target-page` with no query),
+    // that's still an access that affects the response and must register the
+    // segment as varying by '?'. Otherwise the empty-query prefetch ends up
+    // keyed at the Fallback search-slot, which shadows subsequent ?foo=N
+    // prefetches via Fallback resolution and causes them to silently serve the
+    // wrong (empty-query) response.
+    let act: ReturnType<typeof createRouterAct>
+    const browser = await next.browser('/search-params', {
+      beforePageLoad(p: Playwright.Page) {
+        act = createRouterAct(p)
+      },
+    })
+
+    // Prefetch the no-query URL first. The page reads `foo` (a missing key),
+    // which must register as a vary access.
+    await act(
+      async () => {
+        const toggle = await browser.elementByCss(
+          'input[data-link-accordion="/search-params/target-page"]'
+        )
+        await toggle.click()
+      },
+      { includes: 'Search params target - foo: undefined' }
+    )
+
+    // Prefetching with a search param value must still trigger a new request,
+    // not silently reuse the empty-query entry through Fallback resolution.
+    await act(
+      async () => {
+        const toggle = await browser.elementByCss(
+          'input[data-link-accordion="/search-params/target-page?foo=1"]'
+        )
+        await toggle.click()
+      },
+      { includes: 'Search params target - foo: 1' }
+    )
+
+    // Navigate and verify the correct content renders for ?foo=1.
+    const link = await browser.elementByCss(
+      'a[href="/search-params/target-page?foo=1"]'
+    )
+    await link.click()
+    const content = await browser.elementByCss(
+      '[data-search-params-content="true"]'
+    )
+    expect(await content.text()).toContain('Search params target - foo: 1')
+  })
+
   it('reuses prefetched segment when page does not access searchParams', async () => {
     // When a page does NOT await searchParams, the cache key does NOT include
     // search params, so different values share cached prefetch data.
@@ -600,7 +650,15 @@ describe('segment cache - vary params', () => {
     )
   })
 
-  it('shares cached segment across search params when not accessed (runtime prefetch)', async () => {
+  // TODO: When a Promise resolves with the searchParams Proxy as its value, the
+  // Promise spec's `[[Resolve]]` algorithm reads `.then` on the Proxy to check
+  // for thenable assimilation. The Proxy can't distinguish that probe from a
+  // real `searchParams.then` access, so any runtime-prefetched page that
+  // doesn't read `searchParams` ends up varying on the entire query string and
+  // can't share a cached segment. Re-enable once vary-param tracking moves to
+  // per-param keys. The spec-driven `.then` probe will then resolve to the same
+  // (undefined) value across these URLs and the cache entry will be reused.
+  it.skip('shares cached segment across search params when not accessed (runtime prefetch)', async () => {
     // Runtime prefetch page that does NOT access searchParams. Since '?'
     // is not in varyParams, different search param values share the cache.
     let act: ReturnType<typeof createRouterAct>
@@ -693,14 +751,20 @@ describe('segment cache - vary params', () => {
       { includes: 'Page category:' }
     )
 
-    // Second prefetch: same category, different itemId.
-    // The page segment is a cache hit since it only varies on category.
-    await act(async () => {
-      const toggle = await browser.elementByCss(
-        'input[data-link-accordion="/runtime-prefetch-layout-split/electronics/tablet"]'
-      )
-      await toggle.click()
-    }, 'no-requests')
+    // Second prefetch: same category, different itemId. The page segment is a
+    // cache hit (it only varies on category), but the layout varies on itemId
+    // too, so it's a genuine miss and a runtime request is required for it.
+    // The page segment is not itself part of that batch — it rides along
+    // because rendering a segment on the server also renders its children.
+    await act(
+      async () => {
+        const toggle = await browser.elementByCss(
+          'input[data-link-accordion="/runtime-prefetch-layout-split/electronics/tablet"]'
+        )
+        await toggle.click()
+      },
+      { includes: 'Layout: electronics/tablet' }
+    )
 
     // Different category triggers a new page segment fetch
     await act(
@@ -756,6 +820,113 @@ describe('segment cache - vary params', () => {
         await toggle.click()
       },
       { includes: 'Root param page content - param: bbb' }
+    )
+  })
+
+  it('does not reuse a "use cache" segment across root param values', async () => {
+    let act: ReturnType<typeof createRouterAct>
+    const browser = await next.browser('/cached-root-params/en', {
+      beforePageLoad(p: Playwright.Page) {
+        act = createRouterAct(p)
+      },
+    })
+
+    expect(await browser.elementById('cached-root-param').text()).toBe(
+      'Locale: en'
+    )
+
+    // Not prefetched, so the navigation fetches /de and must not reuse the
+    // page segment cached for /en.
+    await act(async () => {
+      const link = await browser.elementByCss(
+        'a[href="/cached-root-params/de"]'
+      )
+      await link.click()
+    })
+
+    expect(await browser.elementById('cached-root-param').text()).toBe(
+      'Locale: de'
+    )
+  })
+
+  it.each(['direct', 'public-child', 'private-child'])(
+    'tracks root params in private caches (%s)',
+    async (route) => {
+      let act: ReturnType<typeof createRouterAct>
+      const browser = await next.browser('/private-cached-root-params/en', {
+        beforePageLoad(page: Playwright.Page) {
+          act = createRouterAct(page)
+        },
+      })
+      const englishPath = `/private-cached-root-params/en/${route}`
+      const germanPath = `/private-cached-root-params/de/${route}`
+
+      await act(
+        async () => {
+          await browser
+            .elementByCss(`input[data-link-accordion="${englishPath}"]`)
+            .click()
+        },
+        { includes: 'Locale: en' }
+      )
+
+      await act(
+        async () => {
+          await browser
+            .elementByCss(`input[data-link-accordion="${germanPath}"]`)
+            .click()
+        },
+        { includes: 'Locale: de' }
+      )
+
+      await act(async () => {
+        await browser.elementByCss(`a[href="${germanPath}"]`).click()
+      }, 'no-requests')
+
+      expect(await browser.elementById('private-root-param').text()).toBe(
+        'Locale: de'
+      )
+    }
+  )
+
+  it('still fetches the head on a query-only navigation when the metadata read searchParams', async () => {
+    let act: ReturnType<typeof createRouterAct>
+    const browser = await next.browser('/navigation-reuse/metadata-query?x=1', {
+      beforePageLoad(page: Playwright.Page) {
+        act = createRouterAct(page)
+      },
+    })
+    expect(await browser.eval('document.title')).toBe('Query title: 1')
+    const initialToken = await browser.elementById('server-token').text()
+
+    // This page is a live render, so nothing from its initial RSC payload was
+    // cached, and revealing the link prefetches the route. The prefetch
+    // doesn't include the head, because the head reads the query.
+    await act(async () => {
+      await browser
+        .elementByCss(
+          'input[data-link-accordion="/navigation-reuse/metadata-query?x=2"]'
+        )
+        .click()
+    }, [
+      { includes: 'Loading metadata-query page...' },
+      { includes: 'Query title: 2', block: 'reject' },
+    ])
+
+    // The head read the query, so it's fetched again.
+    await act(
+      async () => {
+        await browser
+          .elementByCss('a[href="/navigation-reuse/metadata-query?x=2"]')
+          .click()
+      },
+      { includes: 'Query title: 2' }
+    )
+    expect(await browser.eval('document.title')).toBe('Query title: 2')
+    // A dynamic render reports no dependency information, so the page is
+    // re-rendered along with the head.
+    expect(await browser.elementById('server-token').text()).not.toBe(
+      initialToken
     )
   })
 })

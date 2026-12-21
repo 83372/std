@@ -2,10 +2,12 @@ import type { IncomingMessage } from 'http'
 
 import {
   NEXT_ROUTER_PREFETCH_HEADER,
+  NEXT_ROUTER_PREFETCH_STATIC,
   NEXT_ROUTER_SEGMENT_PREFETCH_HEADER,
   RSC_HEADER,
 } from '../../../client/components/app-router-headers'
 import type { BaseNextRequest } from '../../base-http'
+import { isRSCRequestHeader } from '../../lib/is-rsc-request'
 import { parseReqUrl } from '../../../lib/url'
 import { formatUrl } from '../../../shared/lib/router/utils/format-url'
 import { addRequestMeta } from '../../request-meta'
@@ -22,7 +24,7 @@ function getHeaderValue(
 export function applyAppPageRscRequestMetaFromHeaders(
   req: Pick<IncomingMessage | BaseNextRequest, 'headers'>
 ): void {
-  const isRscRequest = getHeaderValue(req.headers[RSC_HEADER]) === '1'
+  const isRscRequest = isRSCRequestHeader(req.headers[RSC_HEADER])
   if (!isRscRequest) {
     return
   }
@@ -30,7 +32,8 @@ export function applyAppPageRscRequestMetaFromHeaders(
   addRequestMeta(req as IncomingMessage, 'isRSCRequest', true)
 
   const isPrefetchRequest =
-    getHeaderValue(req.headers[NEXT_ROUTER_PREFETCH_HEADER]) === '1'
+    getHeaderValue(req.headers[NEXT_ROUTER_PREFETCH_HEADER]) ===
+    NEXT_ROUTER_PREFETCH_STATIC
   if (!isPrefetchRequest) {
     return
   }

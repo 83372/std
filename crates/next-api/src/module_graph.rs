@@ -1,7 +1,8 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::hash_map::Entry};
 
-use anyhow::{Ok, Result};
+use anyhow::{Context, Ok, Result};
 use async_trait::async_trait;
+use bincode::{Decode, Encode};
 use either::Either;
 use futures::join;
 use next_core::{
@@ -17,10 +18,12 @@ use rustc_hash::FxHashMap;
 use tracing::Instrument;
 use turbo_rcstr::{RcStr, rcstr};
 use turbo_tasks::{
-    CollectiblesSource, FxIndexMap, FxIndexSet, ResolvedVc, TryFlatJoinIterExt, TryJoinIterExt, Vc,
+    CollectiblesSource, FxIndexSet, NonLocalValue, OperationVc, OrderedAutoMap, ResolvedVc,
+    TryFlatJoinIterExt, TryJoinIterExt, Vc, debug::ValueDebugFormat,
 };
 use turbo_tasks_fs::FileSystemPath;
 use turbopack_core::{
+    chunk::ChunkingType,
     context::AssetContext,
     issue::{Issue, IssueExt, IssueSeverity, IssueStage, StyledString},
     module::Module,
@@ -50,7 +53,7 @@ pub struct NextDynamicGraphs(Vec<ResolvedVc<NextDynamicGraph>>);
 
 #[turbo_tasks::value_impl]
 impl NextDynamicGraphs {
-    #[turbo_tasks::function(operation)]
+    #[turbo_tasks::function(operation, root)]
     async fn new_operation(
         graphs: ResolvedVc<ModuleGraph>,
         is_single_page: bool,
@@ -71,7 +74,7 @@ impl NextDynamicGraphs {
         Ok(Self(next_dynamic).cell())
     }
 
-    #[turbo_tasks::function]
+    #[turbo_tasks::function(root)]
     pub async fn new(graphs: ResolvedVc<ModuleGraph>, is_single_page: bool) -> Result<Vc<Self>> {
         // TODO get rid of this function once everything inside of
         // `get_global_information_for_endpoint_inner` calls `take_collectibles()` when needed
@@ -99,22 +102,41 @@ impl NextDynamicGraphs {
                 // Just a single graph, no need to merge results
                 Ok(graph.get_next_dynamic_imports_for_endpoint(entry))
             } else {
-                let result = self
+                let results = self
                     .0
                     .iter()
-                    .map(|graph| async move {
-                        Ok(graph
-                            .get_next_dynamic_imports_for_endpoint(entry)
-                            .await?
-                            .into_iter()
-                            .map(|(k, v)| (*k, *v))
-                            // TODO remove this collect and return an iterator instead
-                            .collect::<Vec<_>>())
-                    })
-                    .try_flat_join()
+                    .map(|graph| graph.get_next_dynamic_imports_for_endpoint(entry))
+                    .try_join()
                     .await?;
 
-                Ok(Vc::cell(result.into_iter().collect()))
+                // Concatenate the results, offsetting the indices into `async_modules`.
+                let mut merged = DynamicImportEntriesWithImporter::default();
+                for result in results {
+                    let offset = u32::try_from(merged.async_modules.len())?;
+                    let offset_index = |index: Option<u32>| -> Result<Option<u32>> {
+                        index
+                            .map(|index| {
+                                index
+                                    .checked_add(offset)
+                                    .context("Too many plain import()s on next/dynamic paths")
+                            })
+                            .transpose()
+                    };
+                    for node in &result.async_modules {
+                        merged.async_modules.push(AsyncModuleNode {
+                            module: node.module,
+                            parent: offset_index(node.parent)?,
+                        });
+                    }
+                    for import in &result.entries {
+                        merged.entries.push(DynamicImportEntryWithImporter {
+                            dynamic_entry: import.dynamic_entry,
+                            parent_client_reference: import.parent_client_reference,
+                            async_module: offset_index(import.async_module)?,
+                        });
+                    }
+                }
+                Ok(merged.cell())
             }
         }
         .instrument(span)
@@ -122,13 +144,38 @@ impl NextDynamicGraphs {
     }
 }
 
-#[turbo_tasks::value(transparent)]
-pub struct DynamicImportEntriesWithImporter(
-    pub  Vec<(
-        ResolvedVc<NextDynamicEntryModule>,
-        Option<ClientReferenceType>,
-    )>,
-);
+/// A `next/dynamic` import, with where its async loader is chunked.
+#[derive(Clone, PartialEq, Eq, Debug, ValueDebugFormat, NonLocalValue, Encode, Decode)]
+pub struct DynamicImportEntryWithImporter {
+    pub dynamic_entry: ResolvedVc<NextDynamicEntryModule>,
+    /// The client reference containing the import, if any (App Router).
+    pub parent_client_reference: Option<ClientReferenceType>,
+    /// The innermost plain `import()` on the path from the parent (the client reference or the
+    /// entry) to the import, as an index into
+    /// [`DynamicImportEntriesWithImporter::async_modules`], if any. The async loader of the import
+    /// is created by the chunk group of the parent or of one of the plain `import()`s on the path.
+    pub async_module: Option<u32>,
+}
+
+/// The target of a plain `import()` on the path from a client reference or the entry to
+/// `next/dynamic` imports.
+#[derive(Clone, PartialEq, Eq, Debug, ValueDebugFormat, NonLocalValue, Encode, Decode)]
+pub struct AsyncModuleNode {
+    pub module: ResolvedVc<Box<dyn Module>>,
+    /// The plain `import()` enclosing this one, as an index into
+    /// [`DynamicImportEntriesWithImporter::async_modules`] (always smaller than this node's), or
+    /// `None` when this is the outermost one.
+    pub parent: Option<u32>,
+}
+
+#[turbo_tasks::value(shared)]
+#[derive(Default)]
+pub struct DynamicImportEntriesWithImporter {
+    pub entries: Vec<DynamicImportEntryWithImporter>,
+    /// The plain `import()`s on the paths to the `next/dynamic` imports, as a tree: each node only
+    /// refers to its parent, so a path is shared by all the imports beneath it.
+    pub async_modules: Vec<AsyncModuleNode>,
+}
 
 #[turbo_tasks::value_impl]
 impl NextDynamicGraph {
@@ -157,77 +204,103 @@ impl NextDynamicGraph {
             let data = &*self.data.await?;
             let graph = self.graph.await?;
 
-            #[derive(Clone, PartialEq, Eq)]
-            enum VisitState {
-                Entry,
-                InClientReference(ClientReferenceType),
+            #[derive(Clone, Copy)]
+            struct VisitState {
+                client_reference: Option<ClientReferenceType>,
+                /// The innermost plain `import()` on the path, as an index into `async_modules`.
+                async_module: Option<u32>,
             }
 
             let entries = if !self.is_single_page {
                 if !graph.graphs.first().unwrap().has_entry_module(entry) {
                     // the graph doesn't contain the entry, e.g. for the additional module graph
-                    return Ok(Vc::cell(vec![]));
+                    return Ok(DynamicImportEntriesWithImporter::default().cell());
                 }
                 Either::Left(std::iter::once(entry))
             } else {
-                Either::Right(graph.graphs.first().unwrap().entry_modules())
+                Either::Right(graph.graphs.first().unwrap().chunk_group_modules())
             };
 
             let mut result = vec![];
+            let mut async_modules = vec![];
 
-            // module -> the client reference entry (if any)
+            // module -> the client reference entry (if any) and the innermost plain `import()`
             let mut state_map = FxHashMap::default();
             graph.traverse_edges_dfs(
                 entries,
                 &mut (),
                 |parent_info, node, _| {
                     let module = node;
-                    let Some((parent_node, _)) = parent_info else {
-                        state_map.insert(module, VisitState::Entry);
+                    let Some((parent_node, ref_data)) = parent_info else {
+                        state_map.insert(
+                            module,
+                            VisitState {
+                                client_reference: None,
+                                async_module: None,
+                            },
+                        );
                         return Ok(GraphTraversalAction::Continue);
                     };
                     let parent_module = parent_node;
 
                     let module_type = data.get(&module);
-                    let parent_state = state_map.get(&parent_module).unwrap().clone();
-                    let parent_client_reference =
-                        if let Some(DynamicImportEntriesMapType::ClientReference(module)) =
-                            module_type
-                        {
-                            Some(ClientReferenceType::EcmascriptClientReference(*module))
-                        } else if let VisitState::InClientReference(ty) = parent_state {
-                            Some(ty)
-                        } else {
-                            None
-                        };
+                    let parent_state = *state_map.get(&parent_module).unwrap();
+
+                    if let Some(DynamicImportEntriesMapType::DynamicEntry(dynamic_entry)) =
+                        module_type
+                    {
+                        result.push(DynamicImportEntryWithImporter {
+                            dynamic_entry: *dynamic_entry,
+                            parent_client_reference: parent_state.client_reference,
+                            async_module: parent_state.async_module,
+                        });
+                    }
 
                     Ok(match module_type {
-                        Some(DynamicImportEntriesMapType::DynamicEntry(dynamic_entry)) => {
-                            result.push((*dynamic_entry, parent_client_reference));
-
-                            state_map.insert(module, parent_state);
-                            GraphTraversalAction::Skip
-                        }
                         Some(DynamicImportEntriesMapType::ClientReference(client_reference)) => {
+                            // The client reference has its own chunk group.
                             state_map.insert(
                                 module,
-                                VisitState::InClientReference(
-                                    ClientReferenceType::EcmascriptClientReference(
-                                        *client_reference,
+                                VisitState {
+                                    client_reference: Some(
+                                        ClientReferenceType::EcmascriptClientReference(
+                                            *client_reference,
+                                        ),
                                     ),
-                                ),
+                                    async_module: None,
+                                },
                             );
                             GraphTraversalAction::Continue
                         }
-                        None => {
-                            state_map.insert(module, parent_state);
+                        // `next/dynamic` imports can contain more `next/dynamic` imports.
+                        Some(DynamicImportEntriesMapType::DynamicEntry(_)) | None => {
+                            // Keep the state of the first visit: the children are only traversed
+                            // from there, and later visits (e.g. through a cycle) would otherwise
+                            // add redundant nodes and change the state of pending children.
+                            if let Entry::Vacant(entry) = state_map.entry(module) {
+                                let mut state = parent_state;
+                                if matches!(ref_data.chunking_type, ChunkingType::Async) {
+                                    state.async_module = Some(u32::try_from(async_modules.len())?);
+                                    async_modules.push(AsyncModuleNode {
+                                        module,
+                                        parent: parent_state.async_module,
+                                    });
+                                }
+                                entry.insert(state);
+                            }
                             GraphTraversalAction::Continue
                         }
                     })
                 },
                 |_, _, _| Ok(()),
+                false,
+                false,
             )?;
-            Ok(Vc::cell(result))
+            Ok(DynamicImportEntriesWithImporter {
+                entries: result,
+                async_modules,
+            }
+            .cell())
         }
         .instrument(span)
         .await
@@ -248,7 +321,7 @@ pub struct ServerActionsGraphs(Vec<ResolvedVc<ServerActionsGraph>>);
 
 #[turbo_tasks::value_impl]
 impl ServerActionsGraphs {
-    #[turbo_tasks::function(operation)]
+    #[turbo_tasks::function(operation, root)]
     async fn new_operation(
         graphs: ResolvedVc<ModuleGraph>,
         is_single_page: bool,
@@ -257,9 +330,8 @@ impl ServerActionsGraphs {
         let server_actions = async {
             graphs_ref
                 .iter()
-                .map(|graph| {
-                    ServerActionsGraph::new_with_entries(graph.connect(), is_single_page)
-                        .to_resolved()
+                .map(|&graph| {
+                    ServerActionsGraph::new_with_entries(graph, is_single_page).to_resolved()
                 })
                 .try_join()
                 .await
@@ -269,7 +341,7 @@ impl ServerActionsGraphs {
         Ok(Self(server_actions).cell())
     }
 
-    #[turbo_tasks::function]
+    #[turbo_tasks::function(root)]
     pub async fn new(graphs: ResolvedVc<ModuleGraph>, is_single_page: bool) -> Result<Vc<Self>> {
         // TODO get rid of this function once everything inside of
         // `get_global_information_for_endpoint_inner` calls `take_collectibles()` when needed
@@ -300,11 +372,10 @@ impl ServerActionsGraphs {
                 let result = self
                     .0
                     .iter()
-                    .map(|graph| async move {
+                    .map(|graph| {
                         graph
                             .get_server_actions_for_endpoint(entry, rsc_asset_context)
                             .owned()
-                            .await
                     })
                     .try_flat_join()
                     .await?;
@@ -321,14 +392,14 @@ impl ServerActionsGraphs {
 impl ServerActionsGraph {
     #[turbo_tasks::function]
     pub async fn new_with_entries(
-        graph: ResolvedVc<ModuleGraphLayer>,
+        graph: OperationVc<ModuleGraphLayer>,
         is_single_page: bool,
     ) -> Result<Vc<Self>> {
-        let mapped = map_server_actions(*graph);
+        let mapped = map_server_actions(graph);
 
         Ok(ServerActionsGraph {
             is_single_page,
-            graph,
+            graph: graph.connect().to_resolved().await?,
             data: mapped.to_resolved().await?,
         }
         .cell())
@@ -355,7 +426,7 @@ impl ServerActionsGraph {
                     return Ok(Vc::cell(Default::default()));
                 }
 
-                let mut result = FxIndexMap::default();
+                let mut result = OrderedAutoMap::default();
                 graph.traverse_nodes_dfs(
                     vec![entry],
                     &mut result,
@@ -372,7 +443,7 @@ impl ServerActionsGraph {
 
             let actions = data
                 .iter()
-                .map(|(module, (layer, actions))| async move {
+                .map(async |(module, (layer, actions))| {
                     let actions = actions.await?;
                     actions
                         .actions
@@ -426,7 +497,7 @@ pub struct ClientReferencesGraphs(Vec<ResolvedVc<ClientReferencesGraph>>);
 
 #[turbo_tasks::value_impl]
 impl ClientReferencesGraphs {
-    #[turbo_tasks::function(operation)]
+    #[turbo_tasks::function(operation, root)]
     async fn new_operation(
         graphs: ResolvedVc<ModuleGraph>,
         is_single_page: bool,
@@ -447,7 +518,7 @@ impl ClientReferencesGraphs {
         Ok(Self(client_references).cell())
     }
 
-    #[turbo_tasks::function]
+    #[turbo_tasks::function(root)]
     pub async fn new(graphs: ResolvedVc<ModuleGraph>, is_single_page: bool) -> Result<Vc<Self>> {
         // TODO get rid of this function once everything inside of
         // `get_global_information_for_endpoint_inner` calls `take_collectibles()` when needed
@@ -557,7 +628,7 @@ impl ClientReferencesGraph {
                 }
                 Either::Left(std::iter::once(entry))
             } else {
-                Either::Right(graph.graphs.first().unwrap().entry_modules())
+                Either::Right(graph.graphs.first().unwrap().chunk_group_modules())
             };
 
             // Because we care about 'evaluation order' we need to collect client references in the
@@ -612,6 +683,7 @@ impl ClientReferencesGraph {
 
                     // Client reference used by the template, not a server component
                     client_references.push(ClientReference {
+                        parent_module: node,
                         server_component: None,
                         ty,
                     });
@@ -665,6 +737,7 @@ impl ClientReferencesGraph {
                         };
 
                         client_references.push(ClientReference {
+                            parent_module: module,
                             server_component: Some(sc),
                             ty,
                         });
@@ -719,13 +792,13 @@ impl Issue for CssGlobalImportIssue {
     }
 
     async fn description(&self) -> Result<Option<StyledString>> {
-        let parent_path = self.parent_module.ident().path().owned().await?;
-        let module_path = self.module.ident().path().owned().await?;
-        let relative_import_location = parent_path.parent();
+        let parent_ident = self.parent_module.ident().await?;
+        let module_ident = self.module.ident().await?;
+        let relative_import_location = parent_ident.path.parent();
 
-        let import_path = match relative_import_location.get_relative_path_to(&module_path) {
+        let import_path = match relative_import_location.get_relative_path_to(&module_ident.path) {
             Some(path) => path,
-            None => module_path.path.clone(),
+            None => module_ident.path.path.clone(),
         };
         let cleaned_import_path =
             if import_path.ends_with(".scss.css") || import_path.ends_with(".sass.css") {
@@ -742,7 +815,7 @@ impl Issue for CssGlobalImportIssue {
             )),
             StyledString::Line(vec![
                 StyledString::Text(rcstr!("Location: ")),
-                StyledString::Code(parent_path.path.clone()),
+                StyledString::Code(parent_ident.path.path.clone()),
             ]),
             StyledString::Line(vec![
                 StyledString::Text(rcstr!("Import path: ")),
@@ -756,7 +829,7 @@ impl Issue for CssGlobalImportIssue {
     }
 
     async fn file_path(&self) -> Result<FileSystemPath> {
-        self.parent_module.ident().path().owned().await
+        Ok(self.parent_module.ident().await?.path.clone())
     }
 
     fn stage(&self) -> IssueStage {
@@ -772,7 +845,7 @@ async fn validate_pages_css_imports_individual(
     graph: ResolvedVc<ModuleGraphLayer>,
     is_single_page: bool,
     entry: Vc<Box<dyn Module>>,
-    app_module: ResolvedVc<Box<dyn Module>>,
+    app_module_path: FileSystemPath,
 ) -> Result<()> {
     let graph = graph.await?;
     let entry = entry.to_resolved().await?;
@@ -784,7 +857,7 @@ async fn validate_pages_css_imports_individual(
         }
         Either::Left(std::iter::once(entry))
     } else {
-        Either::Right(graph.graphs.first().unwrap().entry_modules())
+        Either::Right(graph.graphs.first().unwrap().chunk_group_modules())
     };
 
     let mut candidates = vec![];
@@ -801,11 +874,6 @@ async fn validate_pages_css_imports_individual(
                 return Ok(GraphTraversalAction::Continue);
             };
             let parent_module = parent_node;
-
-            // Importing CSS from _app.js is always allowed.
-            if parent_module == app_module {
-                return Ok(GraphTraversalAction::Continue);
-            }
 
             // If the module being imported isn't a global css module, there is nothing to
             // validate.
@@ -825,22 +893,26 @@ async fn validate_pages_css_imports_individual(
                 return Ok(GraphTraversalAction::Continue);
             }
 
-            // If all of the above invariants have been checked, we look to see if the parent
-            // module is the same as the app module. If it isn't we know it
-            // isn't a valid place to import global css.
-            if parent_module != app_module {
-                candidates.push(CssGlobalImportIssue::new(parent_module, module))
-            }
+            candidates.push(CssGlobalImportIssue::new(parent_module, module));
 
             Ok(GraphTraversalAction::Continue)
         },
         |_, _, _| Ok(()),
+        false,
+        false,
     )?;
 
     candidates
         .into_iter()
         .map(async |issue| {
-            let path = issue.module.ident().path().await?;
+            // We allow the app module to import global CSS, but it may be split into multiple
+            // modules, so exempt references by path.
+            if issue.parent_module.ident().await?.path == app_module_path {
+                return Ok(None);
+            }
+
+            let ident = issue.module.ident().await?;
+            let path = &ident.path;
             // We allow imports of global CSS files which are inside of `node_modules`.
             // We also allow data URL CSS imports (e.g. `data:text/css,...`) since they
             // are mostly tooling-generated and co-located with the importing components
@@ -873,7 +945,7 @@ pub async fn validate_pages_css_imports(
     graph: Vc<ModuleGraph>,
     is_single_page: bool,
     entry: Vc<Box<dyn Module>>,
-    app_module: Vc<Box<dyn Module>>,
+    app_module_path: FileSystemPath,
 ) -> Result<()> {
     let graphs = graph.iter_graphs().await?;
     graphs
@@ -883,7 +955,7 @@ pub async fn validate_pages_css_imports(
                 graph.connect(),
                 is_single_page,
                 entry,
-                app_module,
+                app_module_path.clone(),
             )
             .as_side_effect()
         })

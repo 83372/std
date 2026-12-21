@@ -1,6 +1,6 @@
 use anyhow::Result;
 use indoc::formatdoc;
-use turbo_rcstr::rcstr;
+use turbo_rcstr::{RcStr, rcstr};
 use turbo_tasks::{ResolvedVc, Vc};
 use turbo_tasks_fs::FileSystemPath;
 use turbopack_core::{
@@ -55,17 +55,19 @@ impl NextServerComponentModule {
     /// Returns the transformed module path (e.g., page.mdx.tsx for MDX files).
     /// This is the path of the actual compiled module.
     #[turbo_tasks::function]
-    pub fn server_path(&self) -> Vc<FileSystemPath> {
-        self.module.ident().path()
+    pub async fn server_path(&self) -> Result<Vc<FileSystemPath>> {
+        Ok(self.module.ident().await?.path.clone().cell())
     }
 }
+
+static NEXT_JS_SERVER_COMPONENT: RcStr = rcstr!("Next.js Server Component");
 
 impl NextServerComponentModule {
     fn module_reference(&self) -> Vc<Box<dyn ModuleReference>> {
         Vc::upcast(SingleChunkableModuleReference::new(
             Vc::upcast(*self.module),
-            rcstr!("Next.js Server Component"),
-            ExportUsage::all(),
+            NEXT_JS_SERVER_COMPONENT.clone(),
+            ExportUsage::passthrough(true),
         ))
     }
 }
@@ -73,10 +75,14 @@ impl NextServerComponentModule {
 #[turbo_tasks::value_impl]
 impl Module for NextServerComponentModule {
     #[turbo_tasks::function]
-    fn ident(&self) -> Vc<AssetIdent> {
-        self.module
+    async fn ident(&self) -> Result<Vc<AssetIdent>> {
+        Ok(self
+            .module
             .ident()
-            .with_modifier(rcstr!("Next.js Server Component"))
+            .owned()
+            .await?
+            .with_modifier(NEXT_JS_SERVER_COMPONENT.clone())
+            .into_vc())
     }
 
     #[turbo_tasks::function]

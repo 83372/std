@@ -17,32 +17,37 @@
 //! - `data` - Frequently changed bulk data (dependencies, cell data)
 //! - `meta` - Rarely changed metadata (output, aggregation, flags)
 //! - `transient` - Not serialized, only exists in memory
-use std::sync::Arc;
+use std::{
+    hash::{BuildHasherDefault, Hash},
+    sync::Arc,
+};
 
+use auto_hash_map::EdgeSet;
 use parking_lot::Mutex;
+use rustc_hash::FxHasher;
 use turbo_tasks::{
-    CellId, SharedReference, TaskExecutionReason, TaskId, TraitTypeId, TypedSharedReference,
-    ValueTypeId,
-    backend::{CachedTaskType, CellHash, TransientTaskType},
+    CellId, CellKey, SharedReference, TaskExecutionReason, TaskId, TraitTypeId, ValueTypeId,
+    backend::{CellHash, TransientTaskType},
+    cached_task_type::CachedTaskTypeArc,
     event::Event,
     task_storage,
 };
 
 use crate::{
-    backend::counter_map::CounterMap,
+    backend::{cell_data::CellData, counter_map::CounterMap},
     data::{
         ActivenessState, AggregationNumber, CellRef, CollectibleRef, CollectiblesRef, Dirtyness,
         InProgressCellState, InProgressState, LeafDistance, OutputValue, RootType, TransientTask,
     },
 };
 
-/// Auto-set storage for small sets of keys with unit values.
-/// Optimized for small collections (< 8 items use SmallVec inline).
-type AutoSet<K> = auto_hash_map::AutoSet<K, std::hash::BuildHasherDefault<rustc_hash::FxHasher>, 1>;
+type TinyVec<T, const MAX: usize> = auto_hash_map::TinyVec<T, 0, MAX>;
+type AutoSet<K, const I: usize> = auto_hash_map::AutoSet<K, BuildHasherDefault<FxHasher>, I>;
 
 /// Auto-map storage for key-value pairs.
-type AutoMap<K, V> =
-    auto_hash_map::AutoMap<K, V, std::hash::BuildHasherDefault<rustc_hash::FxHasher>, 1>;
+///
+/// See [`AutoSet`] for the meaning of `I`.
+type AutoMap<K, V, const I: usize> = auto_hash_map::AutoMap<K, V, BuildHasherDefault<FxHasher>, I>;
 
 /// The complete task storage schema.
 ///
@@ -53,7 +58,7 @@ type AutoMap<K, V> =
 /// - `TaskFlags` bitfield for boolean flags
 /// - Accessor methods and traits
 ///
-/// Fields are stored lazily in `Vec<LazyField>` by default for memory efficiency.
+/// Fields are stored lazily in `TinyVec<LazyField>` by default for memory efficiency.
 /// Fields with `inline` are stored directly on TaskStorage (for hot-path access).
 ///
 /// Note: This struct is consumed by the macro and does not appear in the output.
@@ -72,16 +77,18 @@ struct TaskStorageSchema {
     #[field(storage = "direct", category = "meta", inline, default)]
     aggregation_number: AggregationNumber,
 
-    /// Tasks that depend on this task's output.
+    /// Tasks that depend on this task's output. Like all reverse edges, only added when the
+    /// forward edge is new, so entries are pushed (`push_output_dependent`) without a lookup.
 
     #[field(
         storage = "auto_set",
         category = "data",
         inline,
         filter_transient,
-        drop_on_completion_if_immutable
+        drop_on_completion_if_immutable,
+        bincode_codec = "crate::backend::edge_codec::task_id_set"
     )]
-    output_dependent: AutoSet<TaskId>,
+    output_dependent: EdgeSet<TaskId, 4>,
 
     /// The task's output value.
     /// Filtered during serialization to skip transient outputs (referencing transient tasks).
@@ -89,8 +96,14 @@ struct TaskStorageSchema {
     pub output: Option<OutputValue>,
 
     /// Upper nodes in the aggregation tree (reference counted).
-    #[field(storage = "counter_map", category = "meta", inline, filter_transient)]
-    upper: CounterMap<TaskId, u32>,
+    #[field(
+        storage = "counter_map",
+        category = "meta",
+        inline,
+        filter_transient,
+        bincode_codec = "crate::backend::edge_codec::task_id_counter_map"
+    )]
+    upper: CounterMap<TaskId, u32, 3>,
 
     // =========================================================================
     // COLLECTIBLES (meta)
@@ -102,15 +115,22 @@ struct TaskStorageSchema {
         filter_transient,
         shrink_on_completion
     )]
-    collectibles: CounterMap<CollectibleRef, i32>,
+    collectibles: CounterMap<CollectibleRef, i32, 1>,
 
     /// Aggregated collectibles from the subgraph.
     #[field(storage = "counter_map", category = "meta", filter_transient)]
-    aggregated_collectibles: CounterMap<CollectibleRef, i32>,
+    aggregated_collectibles: CounterMap<CollectibleRef, i32, 1>,
+
+    /// Changes of this task's contribution to its uppers' aggregated collectibles that haven't
+    /// been sent to the uppers yet: while the task is dirty, these changes are netted here and
+    /// sent once, together with the update that makes the task clean (see
+    /// `aggregation_update::stage_outgoing_collectibles`).
+    #[field(storage = "counter_map", category = "meta", filter_transient)]
+    pending_collectibles: CounterMap<CollectibleRef, i32, 1>,
 
     /// Outdated collectibles to be cleaned up (transient).
     #[field(storage = "counter_map", category = "transient", shrink_on_completion)]
-    outdated_collectibles: CounterMap<CollectibleRef, i32>,
+    outdated_collectibles: CounterMap<CollectibleRef, i32, 1>,
 
     // =========================================================================
     // STATE FIELDS (meta)
@@ -127,8 +147,13 @@ struct TaskStorageSchema {
     aggregated_dirty_container_count: i32,
 
     /// Individual dirty containers in the aggregated subgraph.
-    #[field(storage = "counter_map", category = "meta", filter_transient)]
-    aggregated_dirty_containers: CounterMap<TaskId, i32>,
+    #[field(
+        storage = "counter_map",
+        category = "meta",
+        filter_transient,
+        bincode_codec = "crate::backend::edge_codec::task_id_counter_map"
+    )]
+    aggregated_dirty_containers: CounterMap<TaskId, i32, 3>,
 
     /// Count of clean containers in current session (transient).
     /// Absent = 0, present = actual count.
@@ -137,7 +162,26 @@ struct TaskStorageSchema {
 
     /// Individual clean containers in current session (transient).
     #[field(storage = "counter_map", category = "transient")]
-    aggregated_current_session_clean_containers: CounterMap<TaskId, i32>,
+    aggregated_current_session_clean_containers: CounterMap<TaskId, i32, 3>,
+
+    /// Number of **persistent** parent tasks that list this task in their `children` set.
+    #[field(storage = "direct", category = "meta", inline, default)]
+    parent_count: u32,
+
+    /// Number of **transient** in-session references to this task. Two sources bump it:
+    /// - a **transient parent** connecting this task as a child (transient parents are never
+    ///   persisted, so their edge can't count toward the durable `parent_count`), and
+    /// - a **detached handle** that holds this task's `OperationVc` outside the tracked graph
+    ///   (e.g. a `DetachedVc` passed to JS across the NAPI boundary), which pins it like a GC
+    ///   root.
+    #[field(storage = "direct", category = "transient", inline, default)]
+    transient_ref_count: u32,
+
+    /// The active count: how many active tasks (or roots) keep this task active. Inline so that
+    /// tasks becoming active and inactive don't add and remove a lazy field. Holds
+    /// [`ACTIVE_COUNT_SPILLED`] while the count doesn't fit, see [`ActivenessAccessors`].
+    #[field(storage = "direct", category = "transient", inline, default)]
+    active_count: i16,
 
     // =========================================================================
     // FLAGS (meta) - Boolean flags stored in TaskFlags bitfield
@@ -150,6 +194,14 @@ struct TaskStorageSchema {
     /// Whether the task output is immutable (persisted).
     #[field(storage = "flag", category = "data")]
     immutable: bool,
+
+    /// Whether an optimization of the aggregation number for this task is pending.
+    /// Set when an `OptimizeJob` for this task is dropped without being processed (because
+    /// the in-memory `optimize_queue` was at capacity, or the `AggregationUpdateQueue` ran
+    /// out of its optimization budget). Cleared by `optimize_task` when it actually runs.
+    /// Persisted so that a dropped optimization is recovered after restart.
+    #[field(storage = "flag", category = "meta")]
+    optimization_pending: bool,
 
     /// Whether clean in current session (transient flag).
     #[field(storage = "flag", category = "transient")]
@@ -175,21 +227,25 @@ struct TaskStorageSchema {
     #[field(storage = "flag", category = "transient")]
     data_restoring: bool,
 
-    /// Whether meta was modified before snapshot mode was entered.
+    /// Whether meta has unpersisted modifications. Set by every persistable meta modification and
+    /// cleared when a snapshot captures the task.
     #[field(storage = "flag", category = "transient")]
     meta_modified: bool,
 
-    /// Whether data was modified before snapshot mode was entered.
+    /// Whether data has unpersisted modifications. Set by every persistable data modification and
+    /// cleared when a snapshot captures the task.
     #[field(storage = "flag", category = "transient")]
     data_modified: bool,
 
-    /// Whether meta was modified after snapshot mode was entered (snapshot taken).
+    /// Whether meta was captured by the in-progress snapshot and has not been persisted (encoded)
+    /// yet.
     #[field(storage = "flag", category = "transient")]
-    meta_modified_during_snapshot: bool,
+    meta_snapshot_pending: bool,
 
-    /// Whether data was modified after snapshot mode was entered (snapshot taken).
+    /// Whether data was captured by the in-progress snapshot and has not been persisted (encoded)
+    /// yet.
     #[field(storage = "flag", category = "transient")]
-    data_modified_during_snapshot: bool,
+    data_snapshot_pending: bool,
 
     /// Whether dependencies have been prefetched.
     #[field(storage = "flag", category = "transient")]
@@ -206,6 +262,11 @@ struct TaskStorageSchema {
     #[field(storage = "flag", category = "transient")]
     pub new_task: bool,
 
+    /// GC soft-deletion marker. Set by the garbage collector when a task is marked for deletion.
+    /// `meta` simply to ensure that setting/clearing it tracks a modification.
+    #[field(storage = "flag", category = "meta")]
+    deleted: bool,
+
     // =========================================================================
     // CHILDREN & AGGREGATION (meta)
     // =========================================================================
@@ -214,13 +275,23 @@ struct TaskStorageSchema {
         storage = "auto_set",
         category = "meta",
         filter_transient,
-        shrink_on_completion
+        shrink_on_completion,
+        bincode_codec = "crate::backend::edge_codec::task_id_set"
     )]
-    children: AutoSet<TaskId>,
+    children: EdgeSet<TaskId, 6>,
 
     /// Follower nodes in the aggregation tree (reference counted).
-    #[field(storage = "counter_map", category = "meta", filter_transient)]
-    followers: CounterMap<TaskId, u32>,
+    ///
+    /// Signed: a negative count is "debt", recorded when the removal of a follower edge overtakes
+    /// its addition. Only counts `> 0` are real edges. See the module docs of
+    /// `operation::aggregation_update` for details.
+    #[field(
+        storage = "counter_map",
+        category = "meta",
+        filter_transient,
+        bincode_codec = "crate::backend::edge_codec::task_id_counter_map"
+    )]
+    followers: CounterMap<TaskId, i32, 3>,
 
     // =========================================================================
     // DEPENDENCIES (data)
@@ -230,19 +301,41 @@ struct TaskStorageSchema {
         category = "data",
         filter_transient,
         shrink_on_completion,
-        drop_on_completion_if_immutable
+        drop_on_completion_if_immutable,
+        bincode_codec = "crate::backend::edge_codec::task_id_set"
     )]
-    output_dependencies: AutoSet<TaskId>,
+    output_dependencies: EdgeSet<TaskId, 6>,
 
-    /// Cells this task depends on.
+    /// Cells this task depends on as a whole (keyless). The common case; kept separate from
+    /// `cell_dependencies_keyed` so it stores a bare `CellRef` instead of a `(CellRef, CellKey)`
+    /// pair.
     #[field(
         storage = "auto_set",
         category = "data",
         filter_transient,
         shrink_on_completion,
-        drop_on_completion_if_immutable
+        drop_on_completion_if_immutable,
+        bincode_codec = "crate::backend::edge_codec::cell_ref_set"
     )]
-    cell_dependencies: AutoSet<(CellRef, Option<u64>)>,
+    cell_dependencies: EdgeSet<CellRef, 3>,
+
+    /// Cells this task depends on with a `CellKey`. Rare.
+    /// - `CellKeyKind::Hash`: narrowed to a hashed sub-value, only invalidated when it changes.
+    /// - `CellKeyKind::Provisional`: a temporary dependency on the whole cell made by a
+    ///   `Vc::keyed_reader()` or `Vc::lazy_reader()` read that hasn't been refined yet, identified
+    ///   by the `keyed_reader()` / `lazy_reader()` call counter of the execution. Invalidated like
+    ///   `cell_dependencies`. Short-lived: the `KeyedReadRef` refines it to `CellKeyKind::Hash`
+    ///   entries when dropped, an unaccessed `LazyReadRef` removes it when dropped, and any
+    ///   remaining ones are converted to `cell_dependencies` when the execution completes.
+    #[field(
+        storage = "auto_set",
+        category = "data",
+        filter_transient,
+        shrink_on_completion,
+        drop_on_completion_if_immutable,
+        bincode_codec = "crate::backend::edge_codec::keyed_cell_ref_set"
+    )]
+    cell_dependencies_keyed: EdgeSet<(CellRef, CellKey), 1>,
 
     /// Collectibles this task depends on.
     #[field(
@@ -252,47 +345,81 @@ struct TaskStorageSchema {
         shrink_on_completion,
         drop_on_completion_if_immutable
     )]
-    collectibles_dependencies: AutoSet<CollectiblesRef>,
+    collectibles_dependencies: EdgeSet<CollectiblesRef, 3>,
 
     /// Outdated output dependencies to be cleaned up (transient).
-    #[field(storage = "auto_set", category = "transient", shrink_on_completion)]
-    outdated_output_dependencies: AutoSet<TaskId>,
+    #[field(storage = "auto_set", category = "transient", drop_on_completion)]
+    outdated_output_dependencies: AutoSet<TaskId, 6>,
 
-    /// Outdated cell dependencies to be cleaned up (transient).
-    #[field(storage = "auto_set", category = "transient", shrink_on_completion)]
-    outdated_cell_dependencies: AutoSet<(CellRef, Option<u64>)>,
+    /// Outdated keyless cell dependencies to be cleaned up (transient).
+    #[field(storage = "auto_set", category = "transient", drop_on_completion)]
+    outdated_cell_dependencies: AutoSet<CellRef, 3>,
+
+    /// Outdated cell dependencies with a `CellKey` to be cleaned up (transient).
+    #[field(storage = "auto_set", category = "transient", drop_on_completion)]
+    outdated_cell_dependencies_keyed: AutoSet<(CellRef, CellKey), 1>,
 
     /// Outdated collectibles dependencies to be cleaned up (transient).
-    #[field(storage = "auto_set", category = "transient", shrink_on_completion)]
-    outdated_collectibles_dependencies: AutoSet<CollectiblesRef>,
+    #[field(storage = "auto_set", category = "transient", drop_on_completion)]
+    outdated_collectibles_dependencies: AutoSet<CollectiblesRef, 3>,
 
     // =========================================================================
     // DEPENDENTS - Tasks that depend on this task's cells
     // =========================================================================
+    /// Tasks that depend on this task's cells as a whole (keyless). Reverse of
+    /// `cell_dependencies`. In a `cell_dependents` entry the `CellRef.task` field holds the
+    /// DEPENDENT task's id and `CellRef.cell` is this task's cell (see `CellDependency` docs).
+    /// Entries are pushed, see `output_dependent`.
+    #[field(
+        storage = "auto_set",
+        category = "data",
+        filter_transient,
+        drop_on_completion_if_immutable,
+        bincode_codec = "crate::backend::edge_codec::cell_ref_set"
+    )]
+    cell_dependents: EdgeSet<CellRef, 3>,
+
+    /// Tasks that depend on this task's cells with a `CellKeyKind::Hash` key, only invalidated
+    /// when that sub-value changes. Reverse of `cell_dependencies_keyed`, together with
+    /// `cell_dependents_provisional`. Only grows until the edges become outdated, so it stays a
+    /// flat array even for widely read cells.
+    #[field(
+        storage = "auto_set",
+        category = "data",
+        filter_transient,
+        drop_on_completion_if_immutable,
+        bincode_codec = "crate::backend::edge_codec::keyed_cell_ref_set"
+    )]
+    cell_dependents_keyed: EdgeSet<(CellRef, CellKey), 1>,
+
+    /// Tasks that depend on this task's cells with a `CellKeyKind::Provisional` key, invalidated
+    /// like `cell_dependents`. These are removed again soon, when the reader's `KeyedReadRef` or
+    /// `LazyReadRef` is dropped or its execution completes, so they are kept apart from
+    /// `cell_dependents_keyed` in a small hash set.
     #[field(
         storage = "auto_set",
         category = "data",
         filter_transient,
         drop_on_completion_if_immutable
     )]
-    cell_dependents: AutoSet<(CellId, Option<u64>, TaskId)>,
+    cell_dependents_provisional: AutoSet<(CellRef, CellKey), 1>,
 
-    /// Tasks that depend on collectibles of a specific type from this task.
-    /// Maps TraitTypeId -> Set<TaskId>
-
+    /// Tasks that depend on collectibles of a specific type from this task: the reverse of
+    /// `collectibles_dependencies`. Only added when the reader's forward edge is new, so entries
+    /// are pushed (`push_collectibles_dependents`) without a lookup.
     #[field(storage = "auto_set", category = "meta", filter_transient)]
-    collectibles_dependents: AutoSet<(TraitTypeId, TaskId)>,
+    collectibles_dependents: EdgeSet<(TraitTypeId, TaskId), 3>,
 
-    // =========================================================================
-    // CELL DATA (data)
-    // =========================================================================
-    /// Persistent cell data (serializable).
-    #[field(storage = "auto_map", category = "data", shrink_on_completion)]
-    persistent_cell_data: AutoMap<CellId, TypedSharedReference>,
-
-    /// Transient cell data (not serializable).
-    #[field(storage = "auto_map", category = "transient", shrink_on_completion)]
-    transient_cell_data: AutoMap<CellId, SharedReference>,
+    #[field(
+        storage = "auto_map",
+        category = "data",
+        shrink_on_completion,
+        custom_drop_partial,
+        custom_mutators,
+        skip_encode_if = "skip_cell_serialization",
+        as_type = "AutoMap<CellId, SharedReference, 1>"
+    )]
+    cell_data: CellData,
 
     /// Hash of transient cell data, persisted for hash-based change detection when
     /// transient data has been evicted from memory.
@@ -302,18 +429,19 @@ struct TaskStorageSchema {
     /// enum; a bare `u128` would grow the enum from 56 to 64 bytes due to its 16-byte
     /// alignment requirement.
     #[field(storage = "auto_map", category = "data", shrink_on_completion)]
-    cell_data_hash: AutoMap<CellId, CellHash>,
+    cell_data_hash: AutoMap<CellId, CellHash, 1>,
 
     /// Maximum cell index per cell type.
     #[field(storage = "auto_map", category = "data", shrink_on_completion)]
-    cell_type_max_index: AutoMap<ValueTypeId, u32>,
+    cell_type_max_index: AutoMap<ValueTypeId, u32, 3>,
 
     // =========================================================================
     // TRANSIENT EXECUTION STATE (transient)
     // =========================================================================
-    /// Activeness state for root/once tasks (transient).
+    /// The rarely needed part of the task's activeness (root, active-until-clean, the clean
+    /// event, a spilled active count), see [`ActivenessAccessors`] (transient).
     #[field(storage = "direct", category = "transient")]
-    activeness: ActivenessState,
+    activeness_state: ActivenessState,
 
     /// In-progress execution state (transient).
     #[field(storage = "direct", category = "transient")]
@@ -321,10 +449,10 @@ struct TaskStorageSchema {
 
     /// In-progress cell state for cells being computed (transient).
     #[field(storage = "auto_map", category = "transient", shrink_on_completion)]
-    in_progress_cells: AutoMap<CellId, InProgressCellState>,
+    in_progress_cells: AutoMap<CellId, InProgressCellState, 1>,
 
     #[field(storage = "direct", category = "data", inline)]
-    pub persistent_task_type: Option<Arc<CachedTaskType>>,
+    pub persistent_task_type: Option<CachedTaskTypeArc>,
 
     #[field(storage = "direct", category = "transient")]
     pub transient_task_type: Arc<TransientTask>,
@@ -362,15 +490,6 @@ impl TaskFlags {
         }
     }
 
-    /// Check if the category's restoration is currently in progress by another thread
-    pub fn is_restoring(&self, category: TaskDataCategory) -> bool {
-        match category {
-            TaskDataCategory::Meta => self.meta_restoring(),
-            TaskDataCategory::Data => self.data_restoring(),
-            TaskDataCategory::All => self.meta_restoring() || self.data_restoring(),
-        }
-    }
-
     /// Set or clear the restoring bits for the given category
     pub fn set_restoring(&mut self, category: TaskDataCategory, value: bool) {
         match category {
@@ -387,9 +506,10 @@ impl TaskFlags {
         }
     }
 
-    /// Check if any snapshot flag is set
-    pub fn any_modified_during_snapshot(&self) -> bool {
-        self.meta_modified_during_snapshot() || self.data_modified_during_snapshot()
+    /// Check if the in-progress snapshot captured any category of this task that it has not
+    /// persisted yet.
+    pub fn any_snapshot_pending(&self) -> bool {
+        self.meta_snapshot_pending() || self.data_snapshot_pending()
     }
 
     /// Check if any modified flag is set
@@ -412,25 +532,161 @@ impl TaskFlags {
             SpecificTaskDataCategory::Data => self.set_data_modified(value),
         }
     }
+}
 
-    /// Check if the specified category has a snapshot
-    pub fn is_modified_during_snapshot(&self, category: SpecificTaskDataCategory) -> bool {
-        match category {
-            SpecificTaskDataCategory::Meta => self.meta_modified_during_snapshot(),
-            SpecificTaskDataCategory::Data => self.data_modified_during_snapshot(),
-        }
+// =============================================================================
+// Eviction
+// =============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum UnevictableReason {
+    // Either in progress or soon to be inprogress
+    InProgress,
+    /// Modified flags are set, or data/meta has not been restored yet.
+    Modified,
+    /// GC deleted the task but its tombstone has not been persisted yet, e.g. because the GC pass
+    /// was interrupted and abandoned its snapshot.
+    MarkedForDeletion,
+    /// The task is transient
+    Transient,
+    // Keep `NothingToEvict` last: `COUNT` is derived from its discriminant.
+    NothingToEvict,
+}
+
+impl UnevictableReason {
+    /// All variants in discriminant order. Keep this in sync when adding variants —
+    /// iteration and indexing rely on it covering every case.
+    pub const ALL: [UnevictableReason; Self::COUNT] = [
+        UnevictableReason::InProgress,
+        UnevictableReason::Modified,
+        UnevictableReason::MarkedForDeletion,
+        UnevictableReason::Transient,
+        UnevictableReason::NothingToEvict,
+    ];
+
+    /// Number of variants. Derived from the last variant's discriminant, so adding a
+    /// new variant before `NothingToEvict` stays correct automatically.
+    pub const COUNT: usize = (UnevictableReason::NothingToEvict as usize) + 1;
+
+    #[inline]
+    pub const fn index(self) -> usize {
+        self as usize
     }
 
-    /// Set the snapshot flag for the specified category
-    pub fn set_modified_during_snapshot(
-        &mut self,
-        category: SpecificTaskDataCategory,
-        value: bool,
-    ) {
-        match category {
-            SpecificTaskDataCategory::Meta => self.set_meta_modified_during_snapshot(value),
-            SpecificTaskDataCategory::Data => self.set_data_modified_during_snapshot(value),
+    /// Stable name used as a tracing span field. Matches the snake_case convention
+    /// of the other span fields in `evict_after_snapshot`.
+    pub const fn span_name(self) -> &'static str {
+        match self {
+            UnevictableReason::InProgress => "skipped_in_progress",
+            UnevictableReason::Modified => "skipped_modified",
+            UnevictableReason::MarkedForDeletion => "skipped_marked_for_deletion",
+            UnevictableReason::Transient => "skipped_transient",
+            UnevictableReason::NothingToEvict => "skipped_nothing_to_evict",
         }
+    }
+}
+
+/// Eviction level for a task after a snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValueEvictability {
+    /// Task cannot be evicted.
+    Unevictable(UnevictableReason),
+    Evictable {
+        meta: bool,
+        data: bool,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyEvictability {
+    Evictable,
+    /// The task was already removed from `task_cache` in a prior eviction cycle.
+    AlreadyEvicted,
+    /// This means the task is new, so we cannot evict it
+    Unevictable,
+}
+
+impl TaskStorage {
+    /// Whether the task is executing (or about to).
+    pub(crate) fn is_in_progress(&self) -> bool {
+        self.get_in_progress().is_some()
+    }
+
+    /// Determine the evictability level of this task based on its flags.
+    ///
+    /// This checks only the flags on the TaskStorage itself. The caller
+    /// must additionally check that the task is not transient (via TaskId).
+    pub fn evictability(&self) -> (KeyEvictability, ValueEvictability) {
+        let flags = &self.flags;
+
+        // === Absolute blockers ===
+        if flags.new_task() {
+            return (
+                KeyEvictability::Unevictable,
+                ValueEvictability::Unevictable(UnevictableReason::Modified),
+            );
+        }
+        let key_evictability = match &self.persistent_task_type {
+            None => KeyEvictability::Unevictable,
+            // strong_count == 1: only this TaskStorage holds this Arc, so no task_cache entry
+            // references it. It must have been already evicted on a prior cycle.
+            Some(arc) if arc.count() == 1 => KeyEvictability::AlreadyEvicted,
+            Some(_) => KeyEvictability::Evictable,
+        };
+        // All these flags imply that the task is currently being used in some way
+        // either literally executing, or about to
+        if self.get_in_progress().is_some()
+            || self.is_active()
+            // Without these checks we could corrupt racing reads.
+            // Basically if a task restores ALL but data is already restored, then it will set meta_restoring, so it would break semantics to clear data_restored while that is happening.  We could fix it by adding a loop to the restoring threads but it is just much simpler to back off in this case.
+            || flags.meta_restoring()
+            || flags.data_restoring()
+        {
+            return (
+                key_evictability,
+                ValueEvictability::Unevictable(UnevictableReason::InProgress),
+            );
+        }
+        debug_assert!(
+            self.get_transient_task_type().is_none(),
+            "only transient tasks can have transient_task_types so it cannot be set here"
+        );
+
+        // This is common after a round of eviction we end up with tasks with only transient state
+        // There is no need to search for it, we can just assume any task in this state is preserved
+        // for some reason.  NOTE: new tasks have the restored flags set as part of construction so
+        // the only way for a task to end up in this situation is through eviction
+        if !flags.data_restored() && !flags.meta_restored() {
+            return (
+                key_evictability,
+                ValueEvictability::Unevictable(UnevictableReason::NothingToEvict),
+            );
+        }
+
+        // === Data evictability (independent) ===
+        // Data can be dropped if it's been restored from disk and hasn't been
+        // modified.
+        let data_evictable =
+            flags.data_restored() && !flags.data_modified() && !flags.data_snapshot_pending();
+
+        // === Meta evictability (independent) ===
+        // Same semantics as data: flag checks only.
+        let meta_evictable =
+            flags.meta_restored() && !flags.meta_modified() && !flags.meta_snapshot_pending();
+
+        // === Combined decision ===
+        (
+            key_evictability,
+            if !data_evictable && !meta_evictable {
+                ValueEvictability::Unevictable(UnevictableReason::Modified)
+            } else {
+                ValueEvictability::Evictable {
+                    meta: meta_evictable,
+                    data: data_evictable,
+                }
+            },
+        )
     }
 }
 
@@ -439,6 +695,13 @@ impl TaskFlags {
 // =============================================================================
 
 impl TaskStorage {
+    /// Whether this task's cell contents are omitted from persistence because its function uses
+    /// `#[turbo_tasks::function(skip_cell_serialization)]`.
+    pub(crate) fn skip_cell_serialization(&self) -> bool {
+        self.get_persistent_task_type()
+            .is_some_and(|task_type| task_type.native_fn().is_skip_cell_serialization)
+    }
+
     /// Find a lazy field by predicate (immutable).
     ///
     /// The `extract` closure should return `Some(&T)` for the matching variant,
@@ -486,7 +749,33 @@ impl TaskStorage {
     /// # Panics
     /// Panics if `idx` is out of bounds.
     fn lazy_take_at<T>(&mut self, idx: usize, extract: impl FnOnce(LazyField) -> T) -> T {
-        extract(self.lazy.swap_remove(idx))
+        extract(self.remove_lazy_at(idx))
+    }
+
+    /// Removes the lazy field at `idx` via swap_remove.
+    ///
+    /// Fields are removed from finished tasks (e.g. `dirty` once a task is clean) long after
+    /// `cleanup_after_execution` last shrank the Vec, so shrink it once it is mostly empty. Not on
+    /// every removal: a slightly smaller `realloc` keeps the block in place and releases nothing,
+    /// but costs a call each time a field comes and goes.
+    fn remove_lazy_at(&mut self, idx: usize) -> LazyField {
+        let field = self.lazy.swap_remove(idx);
+        self.lazy.shrink_amortized();
+        field
+    }
+
+    /// The index of the lazy field matched by `matches`, creating it with `create` if absent.
+    fn get_or_create_lazy_index(
+        &mut self,
+        matches: impl Fn(&LazyField) -> bool,
+        create: impl FnOnce() -> LazyField,
+    ) -> usize {
+        if let Some(idx) = self.lazy.iter().position(matches) {
+            idx
+        } else {
+            self.lazy.push_exact(create());
+            self.lazy.len() - 1
+        }
     }
 
     /// Get or create a lazy field, returning a mutable reference.
@@ -512,14 +801,8 @@ impl TaskStorage {
         extract: impl for<'a> FnOnce(&'a mut LazyField) -> &'a mut T,
         create: impl FnOnce() -> LazyField,
     ) -> &mut T {
-        // Find the index of matching field (immutable borrow)
-        let idx = self.lazy.iter().position(matches);
-        if let Some(idx) = idx {
-            extract(&mut self.lazy[idx])
-        } else {
-            self.lazy.push(create());
-            extract(self.lazy.last_mut().unwrap())
-        }
+        let idx = self.get_or_create_lazy_index(matches, create);
+        extract(&mut self.lazy[idx])
     }
 
     /// Take a lazy field by predicate, removing it from the Vec.
@@ -534,7 +817,7 @@ impl TaskStorage {
         extract: impl FnOnce(LazyField) -> T,
     ) -> Option<T> {
         let idx = self.lazy.iter().position(matches)?;
-        Some(extract(self.lazy.swap_remove(idx)))
+        Some(extract(self.remove_lazy_at(idx)))
     }
 
     /// Set a lazy field value, replacing any existing value.
@@ -553,16 +836,16 @@ impl TaskStorage {
             let old = std::mem::replace(&mut self.lazy[idx], new_value);
             Some(extract(old))
         } else {
-            self.lazy.push(new_value);
+            self.lazy.push_exact(new_value);
             None
         }
     }
 
     /// Encode fields for the specified category
-    pub fn encode<E: bincode::enc::Encoder>(
+    pub fn encode(
         &self,
         category: SpecificTaskDataCategory,
-        encoder: &mut E,
+        encoder: &mut turbo_bincode::TurboBincodeEncoder<'_>,
     ) -> Result<(), bincode::error::EncodeError> {
         match category {
             SpecificTaskDataCategory::Meta => self.encode_meta(encoder),
@@ -608,7 +891,7 @@ impl TaskStorage {
         };
         if should_track_activeness {
             let activeness = ActivenessState::new_root(root_type, task_id);
-            self.lazy.push(LazyField::Activeness(activeness));
+            self.lazy.push_exact(LazyField::ActivenessState(activeness));
         }
 
         // Set the task as scheduled so it can be executed
@@ -624,12 +907,38 @@ impl TaskStorage {
         }));
         self.set_in_progress(InProgressState::Scheduled {
             done_event,
-            reason: TaskExecutionReason::Initial,
+            reason: TaskExecutionReason::Root,
         });
+    }
+
+    /// Captures the aggregation edges of this task for verification of the aggregation graph.
+    /// Returns `None` when metadata is not restored. Edgeless resident tasks must be included:
+    /// another task can reference them, and placement verification needs both aggregation numbers.
+    #[cfg(any(test, feature = "verify_aggregation_graph"))]
+    pub fn aggregation_edges_for_verification(
+        &self,
+        task_id: TaskId,
+    ) -> Option<crate::backend::operation::TaskAggregationEdges> {
+        if !self.flags.is_restored(TaskDataCategory::Meta) {
+            return None;
+        }
+        let upper: Vec<_> = self.upper().iter().map(|(&id, &c)| (id, c)).collect();
+        let followers: Vec<_> = self
+            .followers()
+            .into_iter()
+            .flat_map(|f| f.iter().map(|(&id, &c)| (id, c)))
+            .collect();
+        Some(crate::backend::operation::TaskAggregationEdges {
+            task_id,
+            aggregation_number: self.get_aggregation_number().map_or(0, |a| a.effective),
+            upper,
+            followers,
+        })
     }
 
     /// Returns counts for aggregation tree and collectibles fields.
     /// Used for cache size statistics.
+    #[cfg(feature = "print_cache_item_size")]
     pub fn meta_counts(&self) -> MetaCounts {
         MetaCounts {
             upper: self.upper().len(),
@@ -641,9 +950,120 @@ impl TaskStorage {
             aggregated_dirty_containers: self.aggregated_dirty_containers().map_or(0, |c| c.len()),
         }
     }
+
+    /// The number of persistent parents referencing this task (0 when the field is absent).
+    pub fn gc_parent_count(&self) -> u32 {
+        self.get_parent_count().copied().unwrap_or(0)
+    }
+
+    /// The number of transient (session-only) references to this task (0 when absent). See the
+    /// `transient_ref_count` field for what counts as one.
+    pub fn gc_transient_ref_count(&self) -> u32 {
+        self.get_transient_ref_count().copied().unwrap_or(0)
+    }
+
+    /// Whether the task is active: a non-zero active count, or an `activeness_state`. Both are
+    /// needed: a root task or one kept active until clean has a state while its count can be `0`
+    /// (the count only lives in the state, as [`ACTIVE_COUNT_SPILLED`], when it doesn't fit the
+    /// inline `i16`).
+    pub(crate) fn is_active(&self) -> bool {
+        self.get_active_count().is_some_and(|&count| count != 0)
+            || self.get_activeness_state().is_some()
+    }
+
+    /// Pins a newly initialized task until its construction operation connects it to the graph.
+    pub fn gc_pin_for_construction(&mut self) {
+        debug_assert_eq!(self.gc_transient_ref_count(), 0);
+        self.set_transient_ref_count(1);
+    }
+
+    /// Whether a GC pass can collect this task: nothing references it, via parents, transient
+    /// pins, or aggregation edges.
+    ///
+    /// Only reads `Meta`, so the shard scan and the under-guard recheck get the same answer -- it
+    /// is exact in both, not a pre-filter.
+    ///
+    /// The `Data`-category dependent sets are deliberately not consulted:
+    ///
+    /// - `cell_dependents` / `cell_dependents_keyed` / `cell_dependents_provisional` are redundant
+    ///   with ancestry. A cell dependent is either a child, whose child edge already orders the
+    ///   teardown, or a sibling reached by passing a `ResolvedVc` laterally, which needs a common
+    ///   ancestor that collects both in the same pass. Counting them deadlocked the caller/callee
+    ///   cycle `NftJsonAsset::content` -> `all_assets_from_entries_filtered`, whose tasks could
+    ///   then never be collected.
+    /// - `output_dependent` is redundant with `parent_count`. It records a read of a task's
+    ///   *output*, which is the `OperationVc` representation, and those reads go through
+    ///   `connect()` -- so the reader is already a child. (A `ResolvedVc` read, the one that
+    ///   travels laterally as an argument, lands in `cell_dependents` instead.)
+    ///
+    /// Removing the cell sets exposed a race in the GC cascade -- rebalancing running while other
+    /// workers were still collecting -- which `gc_collect` now avoids by deferring all rebalance
+    /// work until the parallel phase is quiescent.
+    pub fn gc_collectible(&self) -> bool {
+        self.gc_unreferenced(ReferenceScope::All)
+    }
+
+    /// Whether nothing in `scope` refers to this task.
+    fn gc_unreferenced(&self, scope: ReferenceScope) -> bool {
+        // None of the predicates below are correct without this.
+        if !self.flags.is_restored(TaskDataCategory::Meta)
+            // Already collected this session (soft-deleted, awaiting tombstone + hard-delete):
+            // don't re-select it, or a second pass would collect it again while it is still
+            // resident.
+            || self.flags.deleted()
+            || self.gc_parent_count() != 0
+        {
+            return false;
+        }
+        match scope {
+            ReferenceScope::All => {
+                // It is rare for an upper to be present when the ref counts are 0, but it happens
+                // transiently during a concurrent GC pass as uppers move around in the cascade.
+                self.upper().is_empty()
+                    // It would be rare for a collectibles dependent to be the only thing holding a
+                    // task, but the invalidation that disconnected the task may not have bubbled
+                    // all the way up yet.
+                    && self.collectibles_dependents().is_none_or(|d| d.is_empty())
+                    && self.gc_transient_ref_count() == 0
+                    && self.get_in_progress().is_none()
+                    && !self.is_active()
+            }
+            // Same two edge sets, minus the entries that die with the session. The pins above are
+            // skipped entirely: they are `category = "transient"` and never reach disk.
+            ReferenceScope::Persistent => {
+                self.upper().iter().all(|(u, _)| u.is_transient())
+                    && self
+                        .collectibles_dependents()
+                        .is_none_or(|d| d.iter().all(|(_, t)| t.is_transient()))
+            }
+        }
+    }
+
+    /// Whether this task is a GC **root**: nothing *persistent* refers to it, so only this session
+    /// is keeping it alive -- a `transient_ref` pin, an in-progress execution, activeness, or an
+    /// `upper` / collectibles edge from a transient task.
+    pub fn gc_is_root(&self) -> bool {
+        self.gc_unreferenced(ReferenceScope::Persistent) && !self.gc_collectible()
+    }
+}
+
+/// Which references [`TaskStorage::gc_unreferenced`] counts.
+///
+/// A task can be held by references that outlive the session and by references that do not -- the
+/// transient entries of `upper` / `collectibles_dependents`, and the `transient_ref_count`,
+/// `in_progress` and `activeness` pins. The two GC predicates care about different subsets:
+/// collectibility about everything currently holding the task, rootness about only what would
+/// survive a restart.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ReferenceScope {
+    /// Every referrer, transient ones included.
+    All,
+    /// Only referrers that outlive the session.
+    Persistent,
 }
 
 /// Counts for aggregation tree and collectibles fields.
+#[cfg(feature = "print_cache_item_size")]
 #[derive(Default)]
 pub struct MetaCounts {
     pub upper: usize,
@@ -661,24 +1081,245 @@ trait IsTransient {
     fn is_transient(&self) -> bool;
 }
 
+impl IsTransient for TaskId {
+    fn is_transient(&self) -> bool {
+        TaskId::is_transient(self)
+    }
+}
+
+impl IsTransient for CollectibleRef {
+    fn is_transient(&self) -> bool {
+        CollectibleRef::is_transient(self)
+    }
+}
+impl IsTransient for CollectiblesRef {
+    fn is_transient(&self) -> bool {
+        CollectiblesRef::is_transient(self)
+    }
+}
+impl IsTransient for OutputValue {
+    fn is_transient(&self) -> bool {
+        OutputValue::is_transient(self)
+    }
+}
 impl IsTransient for (TraitTypeId, TaskId) {
     fn is_transient(&self) -> bool {
         self.1.is_transient()
     }
 }
-impl IsTransient for (CellId, Option<u64>, TaskId) {
+impl IsTransient for CellRef {
     fn is_transient(&self) -> bool {
-        self.2.is_transient()
+        CellRef::is_transient(self)
     }
 }
-impl IsTransient for (CellRef, Option<u64>) {
+impl IsTransient for (CellRef, CellKey) {
     fn is_transient(&self) -> bool {
-        self.0.task.is_transient()
+        self.0.is_transient()
     }
 }
 
+/// Defines a strategy for merging data from disk into this storage item.
+///
+/// For most types this is a trivial `extend` call
+pub(crate) trait MergeRestore {
+    type Item;
+    fn merge_restore(&mut self, items: impl IntoIterator<Item = Self::Item>);
+}
+
+impl<K, V, const I: usize> MergeRestore for CounterMap<K, V, I>
+where
+    K: Eq + Hash,
+{
+    type Item = (K, V);
+    fn merge_restore(&mut self, items: impl IntoIterator<Item = Self::Item>) {
+        self.extend(items)
+    }
+}
+impl<V, const I: usize> MergeRestore for AutoSet<V, I>
+where
+    V: Eq + Hash,
+{
+    type Item = V;
+    fn merge_restore(&mut self, items: impl IntoIterator<Item = Self::Item>) {
+        self.extend(items)
+    }
+}
+impl<V: Copy + Eq + Hash, const I: usize> MergeRestore for EdgeSet<V, I> {
+    type Item = V;
+    fn merge_restore(&mut self, items: impl IntoIterator<Item = Self::Item>) {
+        // The transient residue and the restored persistent entries are disjoint, so append them
+        // without looking them up (or inflating the set).
+        for item in items {
+            self.push(item);
+        }
+        self.shrink_to_fit();
+    }
+}
+
+/// Outcome of a `drop_partial` call: did residue (transient entries that
+/// can't be reconstructed from disk) survive the drop?
+#[must_use]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub(crate) enum DropPartialOutcome {
+    /// Field is fully empty after the drop
+    Empty,
+    /// Transient entries remain — they cannot be reconstructed from disk
+    /// and must be preserved through the eviction
+    HasResidue,
+}
+
+/// [`TaskStorage::active_count`] value meaning the count is in
+/// [`ActivenessState::spilled_active_count`].
+pub(crate) const ACTIVE_COUNT_SPILLED: i16 = i16::MIN;
+
+/// A task's activeness: the inline `i16` active count, plus the rarely needed
+/// [`ActivenessState`] in the lazy `activeness_state` field (only for roots, tasks kept active
+/// until clean, and counts that don't fit the `i16`). A task is active when either is present.
+pub(crate) trait ActivenessAccessors: TaskStorageAccessors {
+    /// Whether the task is active, see [`TaskStorage::is_active`].
+    fn is_active(&self) -> bool {
+        self.typed().is_active()
+    }
+
+    /// The number of active tasks keeping this task active. Can be negative under races.
+    fn active_count(&self) -> i32 {
+        match self.get_active_count().copied().unwrap_or(0) {
+            ACTIVE_COUNT_SPILLED => self
+                .get_activeness_state()
+                .and_then(|state| state.spilled_active_count)
+                .expect("a spilled active count must be in the activeness state"),
+            count => count as i32,
+        }
+    }
+
+    fn has_positive_active_count(&self) -> bool {
+        self.active_count() > 0
+    }
+
+    fn is_active_until_clean(&self) -> bool {
+        self.get_activeness_state()
+            .is_some_and(|state| state.active_until_clean)
+    }
+
+    /// The activeness state, created if absent.
+    fn activeness_state_mut_or_insert(&mut self, task_id: TaskId) -> &mut ActivenessState {
+        if !self.has_activeness_state() {
+            self.set_activeness_state(ActivenessState::new(task_id));
+        }
+        self.get_activeness_state_mut()
+            .expect("activeness state should exist after set")
+    }
+
+    /// Removes the activeness state once it holds nothing.
+    fn remove_activeness_state_if_empty(&mut self) {
+        if self
+            .get_activeness_state()
+            .is_some_and(|state| state.is_empty())
+        {
+            self.take_activeness_state();
+        }
+    }
+
+    /// Adds `delta` to the active count and returns the new count.
+    fn add_active_count(&mut self, task_id: TaskId, delta: i32) -> i32 {
+        let was_spilled = self.get_active_count() == Some(&ACTIVE_COUNT_SPILLED);
+        let count = self.active_count() + delta;
+        if count > ACTIVE_COUNT_SPILLED as i32 && count <= i16::MAX as i32 {
+            self.set_active_count(count as i16);
+            if was_spilled {
+                if let Some(state) = self.get_activeness_state_mut() {
+                    state.spilled_active_count = None;
+                }
+                self.remove_activeness_state_if_empty();
+            }
+        } else {
+            self.activeness_state_mut_or_insert(task_id)
+                .spilled_active_count = Some(count);
+            self.set_active_count(ACTIVE_COUNT_SPILLED);
+        }
+        count
+    }
+
+    /// Makes the task inactive, returning the activeness state it had.
+    fn take_all_activeness(&mut self) -> Option<ActivenessState> {
+        self.set_active_count(0);
+        self.take_activeness_state()
+    }
+}
+
+impl<T: TaskStorageAccessors> ActivenessAccessors for T {}
+
+/// Helper trait for drop_partial implementation. `CellData` and the
+/// macro-generated `LazyField` arms also implement this trait so all
+/// `filter_transient` / `custom_drop_partial` fields share one signature.
+pub(crate) trait DropPartial {
+    /// Drop persistent entries; preserve transient residue. Returns
+    /// [`DropPartialOutcome`] so callers must explicitly distinguish the
+    /// empty and residue cases.
+    fn drop_partial(&mut self) -> DropPartialOutcome;
+}
+
+impl<T: IsTransient> DropPartial for Option<T> {
+    fn drop_partial(&mut self) -> DropPartialOutcome {
+        self.take_if(|v| !v.is_transient());
+        if self.is_none() {
+            DropPartialOutcome::Empty
+        } else {
+            DropPartialOutcome::HasResidue
+        }
+    }
+}
+
+impl<T: IsTransient + Hash + Eq, const I: usize> DropPartial for AutoSet<T, I> {
+    fn drop_partial(&mut self) -> DropPartialOutcome {
+        self.retain(|t| t.is_transient());
+        if self.is_empty() {
+            DropPartialOutcome::Empty
+        } else {
+            self.shrink_to_fit();
+            DropPartialOutcome::HasResidue
+        }
+    }
+}
+
+impl<T: IsTransient + Copy + Eq + Hash, const I: usize> DropPartial for EdgeSet<T, I> {
+    fn drop_partial(&mut self) -> DropPartialOutcome {
+        self.retain(|t| t.is_transient());
+        if self.is_empty() {
+            DropPartialOutcome::Empty
+        } else {
+            self.shrink_to_fit();
+            DropPartialOutcome::HasResidue
+        }
+    }
+}
+
+impl<K: IsTransient + Hash + Eq, V: Eq, const I: usize> DropPartial for CounterMap<K, V, I> {
+    fn drop_partial(&mut self) -> DropPartialOutcome {
+        self.retain(|k, _v| k.is_transient());
+        if self.is_empty() {
+            DropPartialOutcome::Empty
+        } else {
+            self.shrink_to_fit();
+            DropPartialOutcome::HasResidue
+        }
+    }
+}
+impl<K: IsTransient + Hash + Eq, V: IsTransient, const I: usize> DropPartial for AutoMap<K, V, I> {
+    fn drop_partial(&mut self) -> DropPartialOutcome {
+        self.retain(|k, v| k.is_transient() || v.is_transient());
+        if self.is_empty() {
+            DropPartialOutcome::Empty
+        } else {
+            self.shrink_to_fit();
+            DropPartialOutcome::HasResidue
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
+    // Only used by `test_schema_size`, which is 64-bit only.
+    #[cfg(target_pointer_width = "64")]
     use std::mem::size_of;
 
     use turbo_tasks::{CellId, TaskId};
@@ -771,20 +1412,23 @@ mod tests {
         assert!(storage.flags.current_session_clean());
 
         // Test persisted_bits only includes non-transient flags
-        // invalidator=bit 0, immutable=bit 1 (persisted)
-        // current_session_clean=bit 2 (transient)
+        // optimization_pending=bit 0, deleted=bit 1 (meta, persisted)
+        // invalidator=bit 2, immutable=bit 3 (data, persisted)
+        // current_session_clean and the other transient flags come after
         let persisted = storage.flags.persisted_bits();
-        assert_eq!(persisted, 0b11); // Only bits 0, 1
+        assert_eq!(persisted, 0b1100); // invalidator + immutable
 
         // Test TaskFlags constants
-        assert_eq!(TaskFlags::PERSISTED_MASK, 0b11); // 2 persisted flags
+        assert_eq!(TaskFlags::PERSISTED_MASK, 0b1111); // 4 persisted flags
 
         // Test set_persisted_bits preserves transient flags
         let mut storage2 = TaskStorage::new();
         storage2.flags.set_current_session_clean(true); // Set transient flag
-        storage2.flags.set_persisted_bits(0b10); // Set immutable only
+        storage2.flags.set_persisted_bits(0b1000); // Set immutable only
         assert!(storage2.flags.immutable());
         assert!(!storage2.flags.invalidator());
+        assert!(!storage2.flags.optimization_pending());
+        assert!(!storage2.flags.deleted());
         assert!(storage2.flags.current_session_clean()); // Transient flag preserved
     }
 
@@ -798,8 +1442,8 @@ mod tests {
         assert!(!storage.flags.data_restored());
         assert!(!storage.flags.meta_modified());
         assert!(!storage.flags.data_modified());
-        assert!(!storage.flags.meta_modified_during_snapshot());
-        assert!(!storage.flags.data_modified_during_snapshot());
+        assert!(!storage.flags.meta_snapshot_pending());
+        assert!(!storage.flags.data_snapshot_pending());
         assert!(!storage.flags.prefetched());
 
         // Test setting restored flags
@@ -815,24 +1459,24 @@ mod tests {
         assert!(storage.flags.data_modified());
 
         // Test setting snapshot flags
-        storage.flags.set_meta_modified_during_snapshot(true);
-        storage.flags.set_data_modified_during_snapshot(true);
-        assert!(storage.flags.meta_modified_during_snapshot());
-        assert!(storage.flags.data_modified_during_snapshot());
+        storage.flags.set_meta_snapshot_pending(true);
+        storage.flags.set_data_snapshot_pending(true);
+        assert!(storage.flags.meta_snapshot_pending());
+        assert!(storage.flags.data_snapshot_pending());
 
         // Test prefetched flag
         storage.flags.set_prefetched(true);
         assert!(storage.flags.prefetched());
 
         // Verify these are all transient (not in persisted_bits)
-        // Only invalidator, immutable should be persisted
+        // Only optimization_pending, deleted, invalidator and immutable should be persisted
         let persisted = storage.flags.persisted_bits();
         assert_eq!(persisted, 0b00); // No persisted flags set
 
         // Set a persisted flag and verify internal state flags are still transient
         storage.flags.set_immutable(true);
         let persisted = storage.flags.persisted_bits();
-        assert_eq!(persisted, 0b10); // Only immutable (bit 1)
+        assert_eq!(persisted, 0b1000); // Only immutable (bit 3)
     }
 
     // Helper to create encoder
@@ -872,6 +1516,9 @@ mod tests {
         original
             .aggregated_dirty_containers_mut()
             .insert(TaskId::new(50).unwrap(), 2);
+        original.set_parent_count(3);
+        // Transient ref count (should NOT be serialized).
+        original.set_transient_ref_count(9);
 
         // Set transient flag (should NOT be serialized)
         original.flags.set_current_session_clean(true);
@@ -917,6 +1564,9 @@ mod tests {
             decoded.aggregated_dirty_containers(),
             original.aggregated_dirty_containers()
         );
+        assert_eq!(decoded.get_parent_count(), Some(&3));
+        // Transient parent count is NOT serialized; it stays at its default (absent == 0).
+        assert_eq!(decoded.get_transient_ref_count(), None);
 
         // Note: invalidator and immutable are data category flags, not meta
         // They should NOT have changed during meta encode/decode
@@ -968,16 +1618,10 @@ mod tests {
         original
             .output_dependencies_mut()
             .insert(TaskId::new(200).unwrap());
-        original.cell_dependencies_mut().insert((
-            CellRef {
-                task: TaskId::new(1).unwrap(),
-                cell: CellId {
-                    type_id: unsafe { turbo_tasks::ValueTypeId::new_unchecked(1) },
-                    index: 0,
-                },
-            },
-            None,
-        ));
+        original.cell_dependencies_mut().insert(CellRef {
+            task: TaskId::new(1).unwrap(),
+            cell: CellId::new(unsafe { turbo_tasks::ValueTypeId::new_unchecked(1) }, 0),
+        });
 
         // Set lazy data transient field (should NOT be serialized)
         original
@@ -1090,21 +1734,342 @@ mod tests {
     }
 
     // ==========================================================================
+    // drop_partial + restore_*_from round-trip with transient residue
+    // ==========================================================================
+
+    fn persistent_task(id: u32) -> TaskId {
+        assert!(id & turbo_tasks::TRANSIENT_TASK_BIT == 0);
+        TaskId::new(id).unwrap()
+    }
+
+    fn transient_task(id: u32) -> TaskId {
+        TaskId::new(id | turbo_tasks::TRANSIENT_TASK_BIT).unwrap()
+    }
+
+    /// After `drop_partial(data=true)`, persistent entries in `filter_transient`
+    /// data fields are cleared but transient residue must remain so transient
+    /// dependents aren't silently lost. `restore_data_from` must then merge the
+    /// persistent portion back in without clobbering the residue.
+    #[test]
+    fn drop_partial_retains_transient_residue_data() {
+        let mut storage = TaskStorage::new();
+
+        // Mix persistent and transient references in a filter_transient data field.
+        storage.output_dependent_mut().insert(persistent_task(1));
+        storage.output_dependent_mut().insert(persistent_task(2));
+        storage.output_dependent_mut().insert(transient_task(3));
+
+        // Lazy filter_transient data field.
+        storage.cell_dependencies_mut().insert(CellRef {
+            task: persistent_task(10),
+            cell: CellId::new(unsafe { turbo_tasks::ValueTypeId::new_unchecked(1) }, 0),
+        });
+
+        // Mark as restored so the task is eligible for dropping.
+        storage.flags.set_data_restored(true);
+        storage.flags.set_meta_restored(true);
+
+        assert_eq!(
+            DropPartialOutcome::HasResidue,
+            storage.drop_partial(true, false)
+        );
+
+        // Persistent entries gone; transient residue preserved.
+        assert!(!storage.output_dependent().contains(&persistent_task(1)));
+        assert!(!storage.output_dependent().contains(&persistent_task(2)));
+        assert!(storage.output_dependent().contains(&transient_task(3)));
+        assert_eq!(storage.output_dependent().len(), 1);
+        // Lazy non-filter-transient residue: cell_dependencies had only persistent
+        // entries and should be dropped entirely.
+        assert!(storage.cell_dependencies().is_none());
+        // data_restored cleared; meta_restored untouched.
+        assert!(!storage.flags.data_restored());
+        assert!(storage.flags.meta_restored());
+
+        // Simulate a restore from disk: source has the persistent entries only
+        // (transient ones would have been filtered during encode).
+        let mut source = TaskStorage::new();
+        source.output_dependent_mut().insert(persistent_task(1));
+        source.output_dependent_mut().insert(persistent_task(2));
+
+        storage.restore_data_from(source);
+
+        // After restore: persistent + transient should both be present.
+        assert!(storage.output_dependent().contains(&persistent_task(1)));
+        assert!(storage.output_dependent().contains(&persistent_task(2)));
+        assert!(storage.output_dependent().contains(&transient_task(3)));
+        assert_eq!(storage.output_dependent().len(), 3);
+    }
+
+    /// Same idea for meta: transient `upper` keys (a `CounterMap` residue) must
+    /// survive the drop and merge cleanly with the persistent upper set on
+    /// restore.
+    #[test]
+    fn drop_partial_retains_transient_residue_meta() {
+        let mut storage = TaskStorage::new();
+
+        storage.upper_mut().insert(persistent_task(1), 1);
+        storage.upper_mut().insert(transient_task(2), 1);
+
+        // Also populate a lazy filter_transient meta field.
+        storage.children_mut().insert(persistent_task(100));
+        storage.children_mut().insert(transient_task(200));
+
+        storage.flags.set_data_restored(true);
+        storage.flags.set_meta_restored(true);
+
+        assert_eq!(
+            DropPartialOutcome::HasResidue,
+            storage.drop_partial(false, true)
+        );
+
+        // Inline upper: transient residue remains.
+        assert_eq!(storage.upper().len(), 1);
+        assert_eq!(storage.upper().get(&transient_task(2)), Some(&1));
+        // Lazy children: transient residue remains.
+        assert_eq!(storage.children().unwrap().len(), 1);
+        assert!(storage.children().unwrap().contains(&transient_task(200)));
+        assert!(!storage.flags.meta_restored());
+        assert!(storage.flags.data_restored());
+
+        // Restore persistent meta fields.
+        let mut source = TaskStorage::new();
+        source.upper_mut().insert(persistent_task(1), 1);
+        source.children_mut().insert(persistent_task(100));
+
+        storage.restore_meta_from(source);
+
+        // After restore: residue + persistent are both present.
+        assert_eq!(storage.upper().len(), 2);
+        assert_eq!(storage.upper().get(&persistent_task(1)), Some(&1));
+        assert_eq!(storage.upper().get(&transient_task(2)), Some(&1));
+        assert_eq!(storage.children().unwrap().len(), 2);
+        assert!(storage.children().unwrap().contains(&persistent_task(100)));
+        assert!(storage.children().unwrap().contains(&transient_task(200)));
+    }
+
+    /// `drop_partial` on a field with no transient entries must fully reset the
+    /// field to default — this is the hot path we optimized for.
+    #[test]
+    fn drop_partial_resets_fields_without_transients() {
+        let mut storage = TaskStorage::new();
+
+        storage.output_dependent_mut().insert(persistent_task(1));
+        storage.output_dependent_mut().insert(persistent_task(2));
+        storage.flags.set_data_restored(true);
+        storage.flags.set_meta_restored(true);
+
+        // Only persistent entries → no `filter_transient` residue, but the
+        // `meta_restored` transient flag is still set (we only dropped the
+        // data category), so the authoritative outcome is `HasResidue`.
+        assert_eq!(
+            DropPartialOutcome::HasResidue,
+            storage.drop_partial(true, false)
+        );
+
+        assert!(storage.output_dependent().is_empty());
+    }
+
+    /// Regression: `drop_partial(true, true)` must clear persisted flag bits
+    /// so a fully-evicted task reports `is_empty()`. Before this, tasks with
+    /// persistent data flags (e.g. `invalidator`, `immutable`) would get stuck
+    /// as `NothingToEvict` because `self.flags.0 != 0` even though all data
+    /// had been dropped.
+    #[test]
+    fn drop_partial_clears_persisted_flags_so_is_empty() {
+        let mut storage = TaskStorage::new();
+        storage.flags.set_data_restored(true);
+        storage.flags.set_meta_restored(true);
+        storage.flags.set_invalidator(true);
+        storage.flags.set_immutable(true);
+
+        // Drop both categories → both `*_restored` transient flags are
+        // cleared, persisted flag bits are cleared, no residue. Outcome is
+        // `Empty` and the caller can erase the entry.
+        assert_eq!(DropPartialOutcome::Empty, storage.drop_partial(true, true));
+
+        assert!(!storage.flags.invalidator());
+        assert!(!storage.flags.immutable());
+        assert!(!storage.flags.data_restored());
+        assert!(!storage.flags.meta_restored());
+        assert!(
+            storage.is_empty(),
+            "fully evicted storage should be is_empty() so it can be removed from the shard"
+        );
+    }
+
+    /// Filter-transient `output`: when `output` is `Some(transient)` it must
+    /// survive `drop_partial(meta=true)` so restore can merge the disk value
+    /// back in (normally disk value would be `None` if current output was
+    /// transient at encode time).
+    #[test]
+    fn drop_partial_retains_transient_output() {
+        let mut storage = TaskStorage::new();
+        storage.set_output(OutputValue::Output(transient_task(1)));
+        storage.flags.set_data_restored(true);
+        storage.flags.set_meta_restored(true);
+
+        // Filter-transient `output` keeps its transient value → residue.
+        assert_eq!(
+            DropPartialOutcome::HasResidue,
+            storage.drop_partial(false, true)
+        );
+
+        // Transient output retained.
+        assert_eq!(
+            storage.get_output(),
+            Some(&OutputValue::Output(transient_task(1)))
+        );
+    }
+
+    // ==========================================================================
+    // cell_data custom_drop_partial dispatch
+    // ==========================================================================
+
+    mod cell_data_drop_partial {
+        //! End-to-end: verify `TaskStorage::drop_partial` dispatches to
+        //! `CellData::drop_partial`, and that `restore_data_from` merges the
+        //! retained residue with incoming persistent entries instead of
+        //! clobbering it. The per-variant partitioning is covered in
+        //! `cell_data.rs` — here we only need one non-recoverable entry as
+        //! residue and one recoverable entry to be dropped.
+        use turbo_tasks::{self as turbo_tasks, VcValueType};
+
+        use super::*;
+
+        #[turbo_tasks::value]
+        struct Keepable(#[allow(dead_code)] u32);
+
+        #[turbo_tasks::value(serialization = "skip", evict = "last")]
+        struct KeepMe(#[allow(dead_code)] u32);
+
+        fn dummy_ref() -> SharedReference {
+            SharedReference::new(triomphe::Arc::new(0u32))
+        }
+
+        fn keepable_cell(index: u32) -> CellId {
+            CellId::new(Keepable::get_value_type_id(), index)
+        }
+
+        fn keep_me_cell(index: u32) -> CellId {
+            CellId::new(KeepMe::get_value_type_id(), index)
+        }
+
+        #[test]
+        fn drop_partial_retains_non_recoverable_entries() {
+            let mut storage = TaskStorage::new();
+            storage
+                .cell_data_mut()
+                .insert(keepable_cell(0), dummy_ref());
+            storage.cell_data_mut().insert(keep_me_cell(1), dummy_ref());
+            storage.flags.set_data_restored(true);
+            storage.flags.set_meta_restored(true);
+
+            // KeepMe is `evict = "last"` → non-recoverable → retained as
+            // residue.
+            assert_eq!(
+                DropPartialOutcome::HasResidue,
+                storage.drop_partial(true, false)
+            );
+
+            let cells = storage.cell_data().expect("residue keeps the variant");
+            assert_eq!(cells.len(), 1);
+            assert!(cells.contains_key(&keep_me_cell(1)));
+            assert!(!cells.contains_key(&keepable_cell(0)));
+        }
+
+        #[test]
+        fn drop_partial_removes_variant_when_all_recoverable() {
+            let mut storage = TaskStorage::new();
+            storage
+                .cell_data_mut()
+                .insert(keepable_cell(0), dummy_ref());
+            storage.flags.set_data_restored(true);
+            storage.flags.set_meta_restored(true);
+
+            assert_eq!(
+                DropPartialOutcome::HasResidue,
+                storage.drop_partial(true, false)
+            );
+
+            assert!(
+                storage.cell_data().is_none(),
+                "variant is dropped when drop_partial empties it"
+            );
+        }
+
+        #[test]
+        fn restore_merges_residue_with_incoming() {
+            let mut storage = TaskStorage::new();
+            storage
+                .cell_data_mut()
+                .insert(keepable_cell(0), dummy_ref());
+            storage.cell_data_mut().insert(keep_me_cell(1), dummy_ref());
+            storage.flags.set_data_restored(true);
+            storage.flags.set_meta_restored(true);
+
+            assert_eq!(
+                DropPartialOutcome::HasResidue,
+                storage.drop_partial(true, false)
+            );
+            // Only KeepMe entry survives.
+            assert_eq!(storage.cell_data().unwrap().len(), 1);
+
+            // Simulate a restore: disk had only the persistable entry.
+            let mut source = TaskStorage::new();
+            source.cell_data_mut().insert(keepable_cell(0), dummy_ref());
+
+            storage.restore_data_from(source);
+
+            let cells = storage
+                .cell_data()
+                .expect("residue + incoming both present");
+            assert_eq!(cells.len(), 2);
+            assert!(cells.contains_key(&keepable_cell(0)));
+            assert!(cells.contains_key(&keep_me_cell(1)));
+        }
+
+        #[test]
+        fn drop_partial_meta_does_not_touch_cell_data() {
+            let mut storage = TaskStorage::new();
+            storage
+                .cell_data_mut()
+                .insert(keepable_cell(0), dummy_ref());
+            storage.flags.set_data_restored(true);
+            storage.flags.set_meta_restored(true);
+
+            // Meta-only drop doesn't touch `cell_data` (data category), so
+            // the data category stays non-empty → `HasResidue`.
+            assert_eq!(
+                DropPartialOutcome::HasResidue,
+                storage.drop_partial(false, true)
+            );
+
+            // cell_data is category=data; meta-only drop leaves it alone.
+            assert_eq!(storage.cell_data().unwrap().len(), 1);
+        }
+    }
+
+    // ==========================================================================
     // Schema Size Tests
     // ==========================================================================
 
+    // `hanging_detection` adds an `Arc<dyn Fn() -> String>` description to every `Event`, which
+    // grows `LazyField` past the size asserted here. The feature is diagnostic-only, so the sizes
+    // are not meaningful under it.
     #[test]
-    #[cfg(target_pointer_width = "64")]
+    #[cfg(all(target_pointer_width = "64", not(feature = "hanging_detection")))]
     fn test_schema_size() {
         assert_eq!(
             size_of::<TaskStorage>(),
-            136,
-            "TaskStorage size changed! If this is intentional, update this test."
+            128,
+            "TaskStorage size changed! Update this test."
         );
+        // `LazyField` is 40 B = 32 B largest payload + 8 B discriminant.
         assert_eq!(
             size_of::<LazyField>(),
-            56,
-            "LazyField size changed! If this is intentional, update this test."
+            40,
+            "LazyField size changed! Update this test."
         );
     }
 }

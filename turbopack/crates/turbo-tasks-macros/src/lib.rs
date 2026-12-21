@@ -8,6 +8,7 @@ mod func;
 mod function_macro;
 mod global_name;
 mod primitive_macro;
+mod task_input_attr_macro;
 mod value_impl_macro;
 mod value_macro;
 mod value_trait_macro;
@@ -21,11 +22,6 @@ mod value_trait_arguments;
 
 use proc_macro::TokenStream;
 use proc_macro_error::proc_macro_error;
-
-#[proc_macro_derive(TraceRawVcs, attributes(turbo_tasks))]
-pub fn derive_trace_raw_vcs_attr(input: TokenStream) -> TokenStream {
-    derive::derive_trace_raw_vcs(input)
-}
 
 #[proc_macro_derive(NonLocalValue, attributes(turbo_tasks))]
 pub fn derive_non_local_value_attr(input: TokenStream) -> TokenStream {
@@ -50,11 +46,6 @@ pub fn derive_value_debug_format_attr(input: TokenStream) -> TokenStream {
 #[proc_macro_derive(DeterministicHash, attributes(turbo_tasks))]
 pub fn derive_deterministic_hash(input: TokenStream) -> TokenStream {
     derive::derive_deterministic_hash(input)
-}
-
-#[proc_macro_derive(TaskInput, attributes(turbo_tasks))]
-pub fn derive_task_input(input: TokenStream) -> TokenStream {
-    derive::derive_task_input(input)
 }
 
 /// Derive macro for `ValueToString`. Also generates `ValueToStringify for &T`.
@@ -84,6 +75,11 @@ pub fn value(args: TokenStream, input: TokenStream) -> TokenStream {
     value_macro::value(args, input)
 }
 
+#[proc_macro_attribute]
+pub fn task_input(args: TokenStream, input: TokenStream) -> TokenStream {
+    task_input_attr_macro::task_input(args, input)
+}
+
 /// <!--
 /// Documentation for this macro is available on the re-export:
 /// <https://turbopack-rust-docs.vercel.sh/rustdoc/turbo_tasks/attr.value_trait.html>
@@ -100,6 +96,20 @@ pub fn value_trait(args: TokenStream, input: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn function(args: TokenStream, input: TokenStream) -> TokenStream {
     function_macro::function(args, input)
+}
+
+/// Only valid on methods of a `#[turbo_tasks::value_trait]` trait and its
+/// `#[turbo_tasks::value_impl]` implementations, which handle the attribute themselves. Used
+/// anywhere else, it reports an error.
+#[proc_macro_error]
+#[proc_macro_attribute]
+pub fn plain_function(_args: TokenStream, input: TokenStream) -> TokenStream {
+    proc_macro_error::emit_call_site_error!(
+        "#[turbo_tasks::plain_function] is only supported on methods of a \
+         #[turbo_tasks::value_trait] trait and its #[turbo_tasks::value_impl] implementations, \
+         use a plain `async fn` instead"
+    );
+    input
 }
 
 #[allow_internal_unstable(min_specialization, into_future, trivial_bounds)]

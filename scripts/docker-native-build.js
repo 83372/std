@@ -4,7 +4,7 @@
 // Usage: node scripts/docker-native-build.js [flags] [filter]
 //   --quick        Use release-with-assertions profile (no LTO, faster)
 //   --host-target  Share host target/ dir with container for caching
-//   --rebuild      Force Docker image rebuild
+//   --rebuild      Force a fresh Docker image build (docker build --no-cache)
 //   --test         Smoke-test built binaries (native arch only)
 //   filter         Substring match on target name (e.g. "musl", "x86_64")
 
@@ -12,6 +12,7 @@ const { execFileSync } = require('child_process')
 const path = require('path')
 const fs = require('fs')
 const os = require('os')
+const { usesNativeLto } = require('./native-release')
 
 const REPO_ROOT = path.resolve(__dirname, '..')
 const DOCKER_IMAGE = 'next-swc-builder:latest'
@@ -85,23 +86,52 @@ if (targets.length === 0) {
   process.exit(1)
 }
 
-// --- Build/restore Docker image ---
-function ensureDockerImage() {
-  const args = rebuild ? ['--force'] : []
-  execFileSync(
-    'node',
-    [path.join(__dirname, 'docker-image-cache.js'), ...args],
-    { stdio: 'inherit' }
-  )
-}
-
-ensureDockerImage()
-
-// --- Build targets ---
 const buildTask = quick
   ? 'build-native-release-with-assertions'
   : 'build-native-release'
 
+function buildImage() {
+  console.log(`Building Docker image: ${DOCKER_IMAGE}`)
+  const ctx = fs.mkdtempSync(path.join(os.tmpdir(), 'next-swc-docker-'))
+  const scriptsDir = path.join(ctx, 'scripts')
+  fs.mkdirSync(scriptsDir)
+  fs.copyFileSync(
+    path.join(REPO_ROOT, 'rust-toolchain.toml'),
+    path.join(ctx, 'rust-toolchain.toml')
+  )
+  for (const file of ['install-native-llvm.sh', 'native-llvm-version.txt']) {
+    fs.copyFileSync(
+      path.join(REPO_ROOT, 'scripts', file),
+      path.join(scriptsDir, file)
+    )
+  }
+  const installNativeLlvm = targets.some(({ target }) =>
+    usesNativeLto(target, buildTask)
+  )
+  try {
+    execFileSync(
+      'docker',
+      [
+        'build',
+        ...(rebuild ? ['--no-cache'] : []),
+        '--build-arg',
+        `INSTALL_NATIVE_LLVM=${installNativeLlvm ? '1' : '0'}`,
+        '-t',
+        DOCKER_IMAGE,
+        '-f',
+        path.join(REPO_ROOT, 'scripts/native-builder.Dockerfile'),
+        ctx,
+      ],
+      { stdio: 'inherit' }
+    )
+  } finally {
+    fs.rmSync(ctx, { recursive: true, force: true })
+  }
+}
+
+buildImage()
+
+// --- Build targets ---
 if (quick) {
   console.log(
     'Quick mode: using release-with-assertions profile (no LTO, 64 codegen units)'

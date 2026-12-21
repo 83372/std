@@ -70,10 +70,10 @@ const FEATURE_MODULE_MAP: ReadonlyMap<Feature, string> = new Map([
   ['next/dynamic', '/next/dynamic.js'],
 ])
 const FEATURE_MODULE_REGEXP_MAP: ReadonlyMap<Feature, RegExp> = new Map([
-  ['@next/font/google', /\/@next\/font\/google\/target.css?.+$/],
-  ['@next/font/local', /\/@next\/font\/local\/target.css?.+$/],
-  ['next/font/google', /\/next\/font\/google\/target.css?.+$/],
-  ['next/font/local', /\/next\/font\/local\/target.css?.+$/],
+  ['@next/font/google', /\/@next\/font\/google\/target\.css\?.+$/],
+  ['@next/font/local', /\/@next\/font\/local\/target\.css\?.+$/],
+  ['next/font/google', /\/next\/font\/google\/target\.css\?.+$/],
+  ['next/font/local', /\/next\/font\/local\/target\.css\?.+$/],
 ])
 
 // List of build features used in webpack configuration
@@ -217,9 +217,10 @@ export class TelemetryPlugin implements webpack.WebpackPluginInstance {
               if (!feature) {
                 continue
               }
-              const connections = (
-                compilation as any
-              ).moduleGraph.getIncomingConnections(module)
+              const connections =
+                // TODO(as-any): pre-existing cast, not yet reviewed
+                // eslint-disable-next-line @next/internal/no-as-any
+                (compilation as any).moduleGraph.getIncomingConnections(module)
               const originModules = findUniqueOriginModulesInConnections(
                 connections,
                 module

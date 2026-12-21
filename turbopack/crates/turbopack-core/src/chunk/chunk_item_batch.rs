@@ -5,17 +5,14 @@ use bincode::{Decode, Encode};
 use either::Either;
 use rustc_hash::FxHashMap;
 use smallvec::{SmallVec, smallvec};
-use turbo_tasks::{
-    FxIndexMap, NonLocalValue, ReadRef, ResolvedVc, TaskInput, TryFlatJoinIterExt, TryJoinIterExt,
-    Vc, trace::TraceRawVcs,
-};
+use turbo_bitset::Bitset;
+use turbo_tasks::{FxIndexMap, ReadRef, ResolvedVc, TryFlatJoinIterExt, TryJoinIterExt, Vc};
 
 use crate::{
     chunk::{ChunkItem, ChunkItemWithAsyncModuleInfo, ChunkType, ChunkableModule, ChunkingContext},
     module_graph::{
         ModuleGraph,
         async_module_info::AsyncModulesInfo,
-        chunk_group_info::RoaringBitmapWrapper,
         module_batch::{ChunkableModuleBatchGroup, ChunkableModuleOrBatch, ModuleBatch},
     },
 };
@@ -46,16 +43,17 @@ pub async fn attach_async_info_to_chunkable_module(
         .as_chunk_item(module_graph, chunking_context)
         .to_resolved()
         .await?;
+    let chunk_type = chunk_item.ty().await?.to_resolved().await?;
     Ok(ChunkItemWithAsyncModuleInfo {
         chunk_item,
-        module: Some(module),
+        chunk_type,
+        module: Some(ResolvedVc::upcast(module)),
         async_info,
     })
 }
 
-#[derive(
-    Debug, Clone, PartialEq, Eq, Hash, TraceRawVcs, NonLocalValue, TaskInput, Encode, Decode,
-)]
+#[turbo_tasks::task_input]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Encode, Decode)]
 pub enum ChunkItemOrBatchWithAsyncModuleInfo {
     ChunkItem(ChunkItemWithAsyncModuleInfo),
     Batch(ResolvedVc<ChunkItemBatchWithAsyncModuleInfo>),
@@ -103,20 +101,19 @@ impl ChunkItemOrBatchWithAsyncModuleInfo {
         &self,
     ) -> Result<ChunkItemOrBatchWithAsyncModuleInfoByChunkType> {
         Ok(match self {
-            Self::ChunkItem(item) => Either::Left(smallvec![(
-                item.chunk_item.ty().to_resolved().await?,
-                Self::ChunkItem(item.clone())
-            )]),
+            Self::ChunkItem(item) => {
+                Either::Left(smallvec![(item.chunk_type, Self::ChunkItem(*item))])
+            }
             Self::Batch(batch) => Either::Right(batch.split_by_chunk_type().await?),
         })
     }
 }
 
 #[turbo_tasks::value]
-#[derive(Debug, Clone, Hash, TaskInput)]
+#[derive(Debug, Clone, Hash)]
 pub struct ChunkItemBatchWithAsyncModuleInfo {
     pub chunk_items: Vec<ChunkItemWithAsyncModuleInfo>,
-    pub chunk_groups: Option<RoaringBitmapWrapper>,
+    pub chunk_groups: Option<Bitset>,
 }
 
 #[turbo_tasks::value_impl]
@@ -167,17 +164,15 @@ impl ChunkItemBatchWithAsyncModuleInfo {
         let Some((_, first)) = iter.next() else {
             return Ok(Vc::cell(SmallVec::new()));
         };
-        let chunk_type = first.chunk_item.ty().to_resolved().await?;
-        while let Some((i, item)) = iter.next() {
-            let ty = item.chunk_item.ty().to_resolved().await?;
+        let chunk_type = first.chunk_type;
+        for (i, item) in iter.by_ref() {
+            let ty = item.chunk_type;
             if ty != chunk_type {
                 let mut map = FxIndexMap::default();
                 map.insert(chunk_type, this.chunk_items[..i].to_vec());
-                map.insert(ty, vec![item.clone()]);
+                map.insert(ty, vec![*item]);
                 for (_, item) in iter {
-                    map.entry(item.chunk_item.ty().to_resolved().await?)
-                        .or_default()
-                        .push(item.clone());
+                    map.entry(item.chunk_type).or_default().push(*item);
                 }
                 return Ok(Vc::cell(
                     map.into_iter()
@@ -236,7 +231,7 @@ pub struct ChunkItemBatchGroups(Vec<ResolvedVc<ChunkItemBatchGroup>>);
 #[turbo_tasks::value]
 pub struct ChunkItemBatchGroup {
     pub items: Vec<ChunkItemOrBatchWithAsyncModuleInfo>,
-    pub chunk_groups: RoaringBitmapWrapper,
+    pub chunk_groups: Bitset,
 }
 
 #[turbo_tasks::value_impl]

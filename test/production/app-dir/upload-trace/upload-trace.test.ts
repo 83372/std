@@ -1,23 +1,21 @@
 import { nextTestSetup, isNextStart } from 'e2e-utils'
-import { runNextCommand } from 'next-test-utils'
 import http from 'http'
 import path from 'path'
 import fs from 'fs'
 
+// This suite controls the local build lifecycle directly, which deployment tests cannot reproduce.
+// @force-gate !deploy
 describe('upload-trace', () => {
   if (!isNextStart) {
     it('skipped for non-start mode', () => {})
     return
   }
 
-  const { next, isTurbopack, skipped } = nextTestSetup({
+  const { next, isTurbopack } = nextTestSetup({
     files: __dirname,
     skipStart: true,
-    skipDeployment: true,
     buildCommand: 'pnpm next build --experimental-cpu-prof --internal-trace',
   })
-
-  if (skipped) return
 
   it('should upload profiles and trace to the mock endpoint after build', async () => {
     const buildResult = await next.build()
@@ -33,11 +31,11 @@ describe('upload-trace', () => {
     expect(cpuProfiles.length).toBeGreaterThan(0)
 
     if (isTurbopack) {
-      expect(allFiles).toContain('trace-turbopack')
+      expect(allFiles).toContain('trace-turbopack.bin')
     }
 
     const uploadableFiles = allFiles.filter(
-      (f: string) => f.endsWith('.cpuprofile') || f === 'trace-turbopack'
+      (f: string) => f.endsWith('.cpuprofile') || f === 'trace-turbopack.bin'
     )
     const expectedUploadCount = uploadableFiles.length
 
@@ -95,29 +93,24 @@ describe('upload-trace', () => {
     const mockUrl = `http://127.0.0.1:${address.port}`
 
     try {
-      const result = await runNextCommand(['internal', 'upload-trace'], {
-        cwd: next.testDir,
-        stderr: true,
-        stdout: true,
+      const result = await next.runCommand(['internal', 'upload-trace'], {
         env: {
           __NEXT_UPLOAD_TRACE_URL_OVERRIDE: mockUrl,
           VERCEL_BLOB_API_URL: mockUrl,
         },
       })
 
-      if (result.code !== 0) {
+      if (result.exitCode !== 0) {
         console.log('upload-trace stdout:', result.stdout)
         console.log('upload-trace stderr:', result.stderr)
       }
 
-      expect(result.code).toBe(0)
+      expect(result.exitCode).toBe(0)
       expect(handshakeRequests.length).toBe(expectedUploadCount)
       for (const req of handshakeRequests) {
         expect(req.filename).toBeTruthy()
       }
-      expect(result.stdout + result.stderr).toContain(
-        'All files uploaded successfully'
-      )
+      expect(result.cliOutput).toContain('All files uploaded successfully')
     } finally {
       mockServer.close()
     }
@@ -127,21 +120,16 @@ describe('upload-trace', () => {
     const emptyDir = path.join(next.testDir, 'empty-project')
     fs.mkdirSync(emptyDir, { recursive: true })
 
-    const result = await runNextCommand(
+    const result = await next.runCommand(
       ['internal', 'upload-trace', emptyDir],
       {
-        cwd: next.testDir,
-        stderr: true,
-        stdout: true,
         env: {
           __NEXT_UPLOAD_TRACE_URL_OVERRIDE: 'http://127.0.0.1:1',
         },
       }
     )
 
-    expect(result.code).toBe(1)
-    expect(result.stdout + result.stderr).toContain(
-      'Profiles directory not found'
-    )
+    expect(result.exitCode).toBe(1)
+    expect(result.cliOutput).toContain('Profiles directory not found')
   })
 })

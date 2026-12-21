@@ -15,6 +15,8 @@ import {
   HMR_MESSAGE_SENT_TO_BROWSER,
 } from './hot-reloader-types'
 import * as Log from '../../build/output/log'
+import { warnAboutEdgeRuntime } from '../../build/warn-about-edge-runtime'
+import { PageNotFoundError } from '../../shared/lib/utils'
 import type { PropagateToWorkersField } from '../lib/router-utils/types'
 import type { TurbopackManifestLoader } from '../../shared/lib/turbopack/manifest-loader'
 import type { AppRoute, Entrypoints, PageRoute } from '../../build/swc/types'
@@ -74,9 +76,9 @@ export function printNonFatalIssue(issue: Issue) {
   }
 }
 
-export function processTopLevelIssues(
+export function processTopLevelIssues<T>(
   currentTopLevelIssues: TopLevelIssuesMap,
-  result: TurbopackResult
+  result: TurbopackResult<T>
 ) {
   currentTopLevelIssues.clear()
 
@@ -90,7 +92,7 @@ export { msToNs } from '../../shared/lib/turbopack/compilation-events'
 
 export type ChangeSubscriptions = Map<
   EntryKey,
-  Promise<AsyncIterableIterator<TurbopackResult>>
+  Promise<AsyncIterableIterator<TurbopackResult<void>>>
 >
 
 export type HandleWrittenEndpoint = (
@@ -104,7 +106,7 @@ export type StartChangeSubscription = (
   includeIssues: boolean,
   endpoint: Endpoint,
   createMessage: (
-    change: TurbopackResult,
+    change: TurbopackResult<void>,
     hash: string
   ) => Promise<HmrMessageSentToBrowser> | HmrMessageSentToBrowser | void,
   onError?: (
@@ -129,19 +131,29 @@ export type ClientState = {
   messages: Map<string, HmrMessageSentToBrowser>
   turbopackUpdates: TurbopackUpdate[]
   subscriptions: Map<string, AsyncIterator<any>>
+  hmrVersionChecked: boolean
 }
 
 export type ClientStateMap = WeakMap<ws, ClientState>
 
 // hooks only used by the dev server.
+// subscribeToChanges is optional: omit it to skip wiring HMR subscriptions
+// for one-shot compilations (e.g. the compile_route MCP tool) where there
+// is no client to receive updates and no unsubscribe path.
 type HandleRouteTypeHooks = {
   handleWrittenEndpoint: HandleWrittenEndpoint
   subscribeToChanges: StartChangeSubscription
+  subscribeToClientHmrChanges?: (
+    key: EntryKey,
+    endpoint: Endpoint
+  ) => Promise<void>
+  handleServerComponentChanges?: () => void
 }
 
 export async function handleRouteType({
   dev,
   page,
+  entryName,
   pathname,
   route,
   currentEntryIssues,
@@ -155,6 +167,8 @@ export async function handleRouteType({
 }: {
   dev: boolean
   page: string
+  // The key the route was found by in `entrypoints`.
+  entryName: string
   pathname: string
   route: PageRoute | AppRoute
 
@@ -167,8 +181,26 @@ export async function handleRouteType({
 
   readyIds?: ReadyIds // dev
 
+  // hooks.subscribeToChanges may be omitted to skip HMR subscriptions for
+  // one-shot compilations (e.g. the compile_route MCP tool).
   hooks?: HandleRouteTypeHooks // dev
 }) {
+  // The route can be removed while it is written. Publishing it afterwards
+  // would bring back the issues, assets and subscriptions its removal cleaned
+  // up.
+  const isListed = () =>
+    route.type === 'page' || route.type === 'page-api'
+      ? entrypoints.page.has(entryName)
+      : entrypoints.app.has(entryName)
+  const assertListed = (cleanupKey?: EntryKey) => {
+    if (!isListed()) {
+      if (cleanupKey) {
+        manifestLoader.delete(cleanupKey)
+      }
+      throw new PageNotFoundError(`route not found ${page}`)
+    }
+  }
+
   switch (route.type) {
     case 'page': {
       const clientKey = getEntryKey('pages', 'client', page)
@@ -184,6 +216,14 @@ export async function handleRouteType({
           const key = getEntryKey('pages', 'server', '_app')
 
           const writtenEndpoint = await entrypoints.global.app.writeToDisk()
+          if (dev) {
+            // Page client chunks exclude modules already provided by _app, so
+            // its global CSS needs its own baseline before we serve the HTML.
+            await hooks?.subscribeToClientHmrChanges?.(
+              getEntryKey('pages', 'client', '_app'),
+              entrypoints.global.app
+            )
+          }
           documentOrAppChanged ||=
             hooks?.handleWrittenEndpoint(key, writtenEndpoint, false) ?? false
           processIssues(
@@ -215,24 +255,27 @@ export async function handleRouteType({
         await manifestLoader.loadPagesManifest('_document')
 
         const writtenEndpoint = await route.htmlEndpoint.writeToDisk()
+        assertListed()
         hooks?.handleWrittenEndpoint(
           serverKey,
           writtenEndpoint,
           documentOrAppChanged
         )
 
-        const type = writtenEndpoint?.type
+        const type = writtenEndpoint.value.type
 
         await manifestLoader.loadClientBuildManifest(page)
         await manifestLoader.loadBuildManifest(page)
         await manifestLoader.loadPagesManifest(page)
         if (type === 'edge') {
+          warnAboutEdgeRuntime()
           await manifestLoader.loadMiddlewareManifest(page, 'pages')
         } else {
           manifestLoader.deleteMiddlewareManifest(serverKey)
         }
         await manifestLoader.loadFontManifest('/_app', 'pages')
         await manifestLoader.loadFontManifest(page, 'pages')
+        assertListed(serverKey)
 
         manifestLoader.writeManifests({
           devRewrites,
@@ -248,12 +291,12 @@ export async function handleRouteType({
           logErrors
         )
       } finally {
-        if (dev) {
+        if (dev && isListed()) {
           // TODO subscriptions should only be caused by the WebSocket connections
           // otherwise we don't known when to unsubscribe and this leaking
           hooks?.subscribeToChanges(
             serverKey,
-            false,
+            /** includeIssues=*/ false,
             route.dataEndpoint,
             () => {
               // Report the next compilation again
@@ -272,7 +315,7 @@ export async function handleRouteType({
           )
           hooks?.subscribeToChanges(
             clientKey,
-            false,
+            /** includeIssues=*/ false,
             route.htmlEndpoint,
             () => {
               return {
@@ -286,10 +329,16 @@ export async function handleRouteType({
               }
             }
           )
+          // Reuse the existing Pages client observer, but wait for its baseline
+          // before HTML can be delivered to an initially unsubscribed browser.
+          await hooks?.subscribeToClientHmrChanges?.(
+            clientKey,
+            route.htmlEndpoint
+          )
           if (entrypoints.global.document) {
             hooks?.subscribeToChanges(
               getEntryKey('pages', 'server', '_document'),
-              false,
+              /** includeIssues=*/ false,
               entrypoints.global.document,
               () => {
                 return {
@@ -314,16 +363,28 @@ export async function handleRouteType({
       const key = getEntryKey('pages', 'server', page)
 
       const writtenEndpoint = await route.endpoint.writeToDisk()
+      assertListed()
       hooks?.handleWrittenEndpoint(key, writtenEndpoint, false)
 
-      const type = writtenEndpoint.type
+      if (dev) {
+        hooks?.subscribeToChanges(
+          key,
+          /** includeIssues= */ true,
+          route.endpoint,
+          () => undefined
+        )
+      }
+
+      const type = writtenEndpoint.value.type
 
       await manifestLoader.loadPagesManifest(page)
       if (type === 'edge') {
+        warnAboutEdgeRuntime()
         await manifestLoader.loadMiddlewareManifest(page, 'pages')
       } else {
         manifestLoader.deleteMiddlewareManifest(key)
       }
+      assertListed(key)
 
       manifestLoader.writeManifests({
         devRewrites,
@@ -339,16 +400,25 @@ export async function handleRouteType({
       const key = getEntryKey('app', 'server', page)
 
       const writtenEndpoint = await route.htmlEndpoint.writeToDisk()
+      assertListed()
       hooks?.handleWrittenEndpoint(key, writtenEndpoint, false)
 
       if (dev) {
+        // Establish client-output observation before serving HTML. Unlike the
+        // RSC/server observer, this includes CSS edits made before the browser
+        // has installed its first chunk-list subscription.
+        await hooks?.subscribeToClientHmrChanges?.(
+          getEntryKey('app', 'client', page),
+          route.htmlEndpoint
+        )
+        assertListed()
         // TODO subscriptions should only be caused by the WebSocket connections
         // otherwise we don't known when to unsubscribe and this leaking
         hooks?.subscribeToChanges(
           key,
-          true,
-          route.rscEndpoint,
-          (change, hash) => {
+          /** includeIssues=*/ true,
+          route.rscHmrEndpoint,
+          (change) => {
             if (change.issues.some((issue) => issue.severity === 'error')) {
               // Ignore any updates that has errors
               // There will be another update without errors eventually
@@ -356,10 +426,7 @@ export async function handleRouteType({
             }
             // Report the next compilation again
             readyIds?.delete(pathname)
-            return {
-              type: HMR_MESSAGE_SENT_TO_BROWSER.SERVER_COMPONENT_CHANGES,
-              hash,
-            }
+            hooks?.handleServerComponentChanges?.()
           },
           (e) => {
             return {
@@ -370,9 +437,10 @@ export async function handleRouteType({
         )
       }
 
-      const type = writtenEndpoint.type
+      const type = writtenEndpoint.value.type
 
       if (type === 'edge') {
+        warnAboutEdgeRuntime()
         manifestLoader.loadMiddlewareManifest(page, 'app')
       } else {
         manifestLoader.deleteMiddlewareManifest(key)
@@ -393,17 +461,62 @@ export async function handleRouteType({
 
       break
     }
-    case 'app-route': {
+    case 'app-route':
+    case 'app-route-go': {
       const key = getEntryKey('app', 'server', page)
 
       const writtenEndpoint = await route.endpoint.writeToDisk()
+      assertListed()
       hooks?.handleWrittenEndpoint(key, writtenEndpoint, false)
+      if (dev) {
+        // Advance the hot-reloader's HMR refresh hash whenever this route
+        // handler is recompiled, so its `"use cache"` entries are invalidated
+        // after an edit. Subscribing runs `subscribeToClientChanges`, which
+        // bumps the `hmrHash` counter on each change; that counter is returned
+        // by `getServerComponentsHmrRefreshHash` and folded into cache keys by
+        // `getHmrRefreshHash`. Unlike app pages there is no RSC for a connected
+        // browser to refetch, so `createMessage` returns nothing; the
+        // subscription exists only to advance the hash.
+        hooks?.subscribeToChanges(
+          key,
+          /** includeIssues= */ true,
+          route.endpoint,
+          () => undefined,
+          (error) => {
+            // This subscription only advances the refresh hash, so there is
+            // nothing to send the browser when it fails. `subscribeToChanges`
+            // drops the subscription on error and re-creates it the next time
+            // this route is ensured, so just log it.
+            console.error(
+              new Error(`Error in the "${page}" app-route HMR subscription`, {
+                cause: error,
+              })
+            )
+          }
+        )
+      }
 
-      const type = writtenEndpoint.type
+      const type = writtenEndpoint.value.type
+      const isNative = type === 'native'
+      if (isNative) {
+        // Native compilation may fail without publishing manifests. Keep the
+        // issue subscription above active so source edits can repair the route.
+        processIssues(currentEntryIssues, key, writtenEndpoint, true, logErrors)
+        if (dev) {
+          // API requests may have no HMR client to surface compilation warnings.
+          for (const issue of writtenEndpoint.issues) {
+            printNonFatalIssue(issue)
+          }
+        }
+      }
 
       manifestLoader.loadAppPathsManifest(page)
+      if (route.hasActionManifest) {
+        manifestLoader.loadActionManifest(page)
+      }
 
       if (type === 'edge') {
+        warnAboutEdgeRuntime()
         manifestLoader.loadMiddlewareManifest(page, 'app')
       } else {
         manifestLoader.deleteMiddlewareManifest(key)
@@ -414,11 +527,15 @@ export async function handleRouteType({
         productionRewrites,
         entrypoints,
       })
-      processIssues(currentEntryIssues, key, writtenEndpoint, true, logErrors)
+      if (!isNative) {
+        processIssues(currentEntryIssues, key, writtenEndpoint, true, logErrors)
+      }
 
       break
     }
     default: {
+      // TODO(as-any): pre-existing cast, not yet reviewed
+      // eslint-disable-next-line @next/internal/no-as-any
       throw new Error(`unknown route type ${(route as any).type} for ${page}`)
     }
   }
@@ -537,6 +654,8 @@ export function hasEntrypointForKey(
 // hooks only used by the dev server.
 type HandleEntrypointsHooks = {
   handleWrittenEndpoint: HandleWrittenEndpoint
+  /** Applies a native proxy's config, or fails closed if no entry was written. */
+  loadNativeMiddleware: (entryPath: string | undefined) => Promise<void>
   propagateServerField: (
     field: PropagateToWorkersField,
     args: any
@@ -581,16 +700,17 @@ export async function handleEntrypoints({
 
   dev: HandleEntrypointsDevOpts
 }) {
-  currentEntrypoints.global.app = entrypoints.pagesAppEndpoint
-  currentEntrypoints.global.document = entrypoints.pagesDocumentEndpoint
-  currentEntrypoints.global.error = entrypoints.pagesErrorEndpoint
+  const value = entrypoints.value
+  currentEntrypoints.global.app = value.pagesAppEndpoint
+  currentEntrypoints.global.document = value.pagesDocumentEndpoint
+  currentEntrypoints.global.error = value.pagesErrorEndpoint
 
-  currentEntrypoints.global.instrumentation = entrypoints.instrumentation
+  currentEntrypoints.global.instrumentation = value.instrumentation
 
   currentEntrypoints.page.clear()
   currentEntrypoints.app.clear()
 
-  for (const [pathname, route] of entrypoints.routes) {
+  for (const [pathname, route] of value.routes) {
     switch (route.type) {
       case 'page':
       case 'page-api':
@@ -605,7 +725,8 @@ export async function handleEntrypoints({
         })
         break
       }
-      case 'app-route': {
+      case 'app-route':
+      case 'app-route-go': {
         currentEntrypoints.app.set(route.originalName, route)
         break
       }
@@ -621,12 +742,13 @@ export async function handleEntrypoints({
     await handleEntrypointsDevCleanup({
       currentEntryIssues,
       currentEntrypoints,
+      manifestLoader,
 
       ...dev,
     })
   }
 
-  const { middleware, instrumentation } = entrypoints
+  const { middleware, instrumentation } = value
 
   // We check for explicit true/false, since it's initialized to
   // undefined during the first loop (middlewareChanges event is
@@ -711,14 +833,28 @@ export async function handleEntrypoints({
       const writtenEndpoint = await endpoint.writeToDisk()
       dev.hooks.handleWrittenEndpoint(key, writtenEndpoint, false)
       processIssues(currentEntryIssues, key, writtenEndpoint, false, logErrors)
+      if (logErrors && writtenEndpoint.value.type === 'native') {
+        // A Go proxy that failed to build has no fallback, so report its
+        // errors in the terminal as well as in the overlay.
+        for (const issue of writtenEndpoint.issues) {
+          if (issue.severity === 'error' || issue.severity === 'fatal') {
+            Log.error(formatIssue(issue))
+          }
+        }
+      }
+      // A failed native compile publishes no descriptor. Still update routing
+      // so stale restrictive matchers cannot let requests bypass the proxy.
+      if (writtenEndpoint.value.type === 'native') {
+        await dev.hooks.loadNativeMiddleware(writtenEndpoint.value.entryPath)
+      }
       await manifestLoader.loadMiddlewareManifest('middleware', 'middleware')
       const middlewareConfig =
         manifestLoader.getMiddlewareManifest(key)?.middleware['/']
 
-      if (dev && middlewareConfig) {
+      if (dev && middlewareConfig && writtenEndpoint.value.type !== 'native') {
         dev.serverFields.middleware = {
-          match: null as any,
           page: '/',
+          runtime: 'edge',
           matchers: middlewareConfig.matchers,
         }
       }
@@ -729,7 +865,7 @@ export async function handleEntrypoints({
     if (dev) {
       dev?.hooks.subscribeToChanges(
         key,
-        false,
+        /** includeIssues=*/ false,
         endpoint,
         async () => {
           const finishBuilding = dev.hooks.startBuilding(
@@ -785,6 +921,7 @@ export async function handleEntrypoints({
 async function handleEntrypointsDevCleanup({
   currentEntryIssues,
   currentEntrypoints,
+  manifestLoader,
 
   assetMapper,
   changeSubscriptions,
@@ -795,11 +932,13 @@ async function handleEntrypointsDevCleanup({
 }: {
   currentEntrypoints: Entrypoints
   currentEntryIssues: EntryIssuesMap
+  manifestLoader: TurbopackManifestLoader
 } & HandleEntrypointsDevOpts) {
   // this needs to be first as `hasEntrypointForKey` uses the `assetMapper`
   for (const key of assetMapper.keys()) {
     if (!hasEntrypointForKey(currentEntrypoints, key, assetMapper)) {
       assetMapper.delete(key)
+      manifestLoader.delete(key)
     }
   }
 
@@ -866,7 +1005,7 @@ export async function handlePagesErrorRoute({
     hooks.handleWrittenEndpoint(key, writtenEndpoint, false)
     hooks.subscribeToChanges(
       key,
-      false,
+      /** includeIssues=*/ false,
       entrypoints.global.app,
       () => {
         // There's a special case for this in `../client/page-bootstrap.ts`.
@@ -895,7 +1034,7 @@ export async function handlePagesErrorRoute({
     hooks.handleWrittenEndpoint(key, writtenEndpoint, false)
     hooks.subscribeToChanges(
       key,
-      false,
+      /** includeIssues=*/ false,
       entrypoints.global.document,
       () => {
         return {
@@ -921,7 +1060,7 @@ export async function handlePagesErrorRoute({
     hooks.handleWrittenEndpoint(key, writtenEndpoint, false)
     hooks.subscribeToChanges(
       key,
-      false,
+      /** includeIssues=*/ false,
       entrypoints.global.error,
       () => {
         // There's a special case for this in `../client/page-bootstrap.ts`.

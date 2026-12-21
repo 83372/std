@@ -1,5 +1,6 @@
 import {
   ACTION_ERROR_OVERLAY_CLOSE,
+  ACTION_ERROR_OVERLAY_OPEN,
   type OverlayDispatch,
   type OverlayState,
 } from '../../../shared'
@@ -38,6 +39,7 @@ export function ErrorOverlay({
 
   // This hook lets us do an exit animation before unmounting the component
   const { mounted, rendered } = useDelayedRender(state.isErrorOverlayOpen, {
+    enterDelay: 0,
     exitDelay: transitionDurationMs,
   })
 
@@ -60,18 +62,23 @@ export function ErrorOverlay({
     )
   }
 
-  // No Runtime Errors.
-  if (!runtimeErrors.length) {
+  // No runtime errors or upgrade insight to display.
+  if (!runtimeErrors.length && !state.hasVulnerabilityInsight) {
     return null
   }
 
   return (
     <Activity mode={mounted ? 'visible' : 'hidden'}>
       <Errors
+        activeTab={state.errorOverlayTab}
+        onTabChange={(tab) => {
+          dispatch({ type: ACTION_ERROR_OVERLAY_OPEN, tab })
+        }}
         {...commonProps}
         debugInfo={state.debugInfo}
         getSquashedHydrationErrorDetails={getSquashedHydrationErrorDetails}
         runtimeErrors={runtimeErrors}
+        hasVulnerabilityInsight={state.hasVulnerabilityInsight}
         onClose={() => {
           dispatch({ type: ACTION_ERROR_OVERLAY_CLOSE })
         }}

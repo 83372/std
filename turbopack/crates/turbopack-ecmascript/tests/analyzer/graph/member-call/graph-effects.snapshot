@@ -9,12 +9,11 @@
         prop: Constant(
             Num(
                 ConstantNumber(
-                    TotalOrderF64(
-                        1.0,
-                    ),
+                    1.0,
                 ),
             ),
         ),
+        base_effects: [],
         ast_path: [
             Program(
                 Script,
@@ -43,6 +42,7 @@
             ),
         ],
         span: 35..43,
+        usage: Escapes,
     },
     Member {
         obj: Variable(
@@ -58,6 +58,7 @@
                 ),
             ),
         ),
+        base_effects: [],
         ast_path: [
             Program(
                 Script,
@@ -95,6 +96,7 @@
             ),
         ],
         span: 70..82,
+        usage: Escapes,
     },
     MemberCall {
         obj: Variable(
@@ -115,34 +117,31 @@
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                4.0,
-                            ),
+                            4.0,
                         ),
                     ),
                 ),
+                [],
             ),
             Value(
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                5.0,
-                            ),
+                            5.0,
                         ),
                     ),
                 ),
+                [],
             ),
             Value(
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                6.0,
-                            ),
+                            6.0,
                         ),
                     ),
                 ),
+                [],
             ),
             Value(
                 Array {
@@ -151,33 +150,28 @@
                         Constant(
                             Num(
                                 ConstantNumber(
-                                    TotalOrderF64(
-                                        7.0,
-                                    ),
+                                    7.0,
                                 ),
                             ),
                         ),
                         Constant(
                             Num(
                                 ConstantNumber(
-                                    TotalOrderF64(
-                                        8.0,
-                                    ),
+                                    8.0,
                                 ),
                             ),
                         ),
                         Constant(
                             Num(
                                 ConstantNumber(
-                                    TotalOrderF64(
-                                        9.0,
-                                    ),
+                                    9.0,
                                 ),
                             ),
                         ),
                     ],
                     mutable: true,
                 },
+                [],
             ),
             Value(
                 Concat(
@@ -198,6 +192,7 @@
                         ),
                     ],
                 ),
+                [],
             ),
         ],
         ast_path: [
@@ -243,27 +238,21 @@
                             Constant(
                                 Num(
                                     ConstantNumber(
-                                        TotalOrderF64(
-                                            1.0,
-                                        ),
+                                        1.0,
                                     ),
                                 ),
                             ),
                             Constant(
                                 Num(
                                     ConstantNumber(
-                                        TotalOrderF64(
-                                            2.0,
-                                        ),
+                                        2.0,
                                     ),
                                 ),
                             ),
                             Constant(
                                 Num(
                                     ConstantNumber(
-                                        TotalOrderF64(
-                                            3.0,
-                                        ),
+                                        3.0,
                                     ),
                                 ),
                             ),
@@ -276,9 +265,7 @@
             Constant(
                 Num(
                     ConstantNumber(
-                        TotalOrderF64(
-                            0.0,
-                        ),
+                        0.0,
                     ),
                 ),
             ),
@@ -290,6 +277,95 @@
                 ),
             ),
         ),
+        base_effects: [
+            Member {
+                obj: Array {
+                    total_nodes: 5,
+                    items: [
+                        Array {
+                            total_nodes: 4,
+                            items: [
+                                Constant(
+                                    Num(
+                                        ConstantNumber(
+                                            1.0,
+                                        ),
+                                    ),
+                                ),
+                                Constant(
+                                    Num(
+                                        ConstantNumber(
+                                            2.0,
+                                        ),
+                                    ),
+                                ),
+                                Constant(
+                                    Num(
+                                        ConstantNumber(
+                                            3.0,
+                                        ),
+                                    ),
+                                ),
+                            ],
+                            mutable: true,
+                        },
+                    ],
+                    mutable: true,
+                },
+                prop: Constant(
+                    Num(
+                        ConstantNumber(
+                            0.0,
+                        ),
+                    ),
+                ),
+                base_effects: [],
+                ast_path: [
+                    Program(
+                        Script,
+                    ),
+                    Script(
+                        Body(
+                            3,
+                        ),
+                    ),
+                    Stmt(
+                        Decl,
+                    ),
+                    Decl(
+                        Var,
+                    ),
+                    VarDecl(
+                        Decls(
+                            0,
+                        ),
+                    ),
+                    VarDeclarator(
+                        Init,
+                    ),
+                    Expr(
+                        Call,
+                    ),
+                    CallExpr(
+                        Callee,
+                    ),
+                    Callee(
+                        Expr,
+                    ),
+                    Expr(
+                        Member,
+                    ),
+                    MemberExpr(
+                        Obj,
+                    ),
+                    Expr(
+                        Member,
+                    ),
+                ],
+                span: 139..153,
+                usage: Access,
+            },
+        ],
         ast_path: [
             Program(
                 Script,
@@ -327,152 +403,7 @@
             ),
         ],
         span: 139..160,
-    },
-    Member {
-        obj: Array {
-            total_nodes: 5,
-            items: [
-                Array {
-                    total_nodes: 4,
-                    items: [
-                        Constant(
-                            Num(
-                                ConstantNumber(
-                                    TotalOrderF64(
-                                        1.0,
-                                    ),
-                                ),
-                            ),
-                        ),
-                        Constant(
-                            Num(
-                                ConstantNumber(
-                                    TotalOrderF64(
-                                        2.0,
-                                    ),
-                                ),
-                            ),
-                        ),
-                        Constant(
-                            Num(
-                                ConstantNumber(
-                                    TotalOrderF64(
-                                        3.0,
-                                    ),
-                                ),
-                            ),
-                        ),
-                    ],
-                    mutable: true,
-                },
-            ],
-            mutable: true,
-        },
-        prop: Constant(
-            Num(
-                ConstantNumber(
-                    TotalOrderF64(
-                        0.0,
-                    ),
-                ),
-            ),
-        ),
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    3,
-                ),
-            ),
-            Stmt(
-                Decl,
-            ),
-            Decl(
-                Var,
-            ),
-            VarDecl(
-                Decls(
-                    0,
-                ),
-            ),
-            VarDeclarator(
-                Init,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Callee,
-            ),
-            Callee(
-                Expr,
-            ),
-            Expr(
-                Member,
-            ),
-            MemberExpr(
-                Obj,
-            ),
-            Expr(
-                Member,
-            ),
-        ],
-        span: 139..153,
-    },
-    FreeVar {
-        var: "unknown",
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    3,
-                ),
-            ),
-            Stmt(
-                Decl,
-            ),
-            Decl(
-                Var,
-            ),
-            VarDecl(
-                Decls(
-                    0,
-                ),
-            ),
-            VarDeclarator(
-                Init,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    0,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Array,
-            ),
-            ArrayLit(
-                Elems(
-                    3,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Ident,
-            ),
-        ],
-        span: 171..178,
+        usage: Escapes,
     },
     MemberCall {
         obj: Member(
@@ -486,27 +417,21 @@
                             Constant(
                                 Num(
                                     ConstantNumber(
-                                        TotalOrderF64(
-                                            1.0,
-                                        ),
+                                        1.0,
                                     ),
                                 ),
                             ),
                             Constant(
                                 Num(
                                     ConstantNumber(
-                                        TotalOrderF64(
-                                            2.0,
-                                        ),
+                                        2.0,
                                     ),
                                 ),
                             ),
                             Constant(
                                 Num(
                                     ConstantNumber(
-                                        TotalOrderF64(
-                                            3.0,
-                                        ),
+                                        3.0,
                                     ),
                                 ),
                             ),
@@ -519,9 +444,7 @@
             Constant(
                 Num(
                     ConstantNumber(
-                        TotalOrderF64(
-                            0.0,
-                        ),
+                        0.0,
                     ),
                 ),
             ),
@@ -541,27 +464,21 @@
                         Constant(
                             Num(
                                 ConstantNumber(
-                                    TotalOrderF64(
-                                        4.0,
-                                    ),
+                                    4.0,
                                 ),
                             ),
                         ),
                         Constant(
                             Num(
                                 ConstantNumber(
-                                    TotalOrderF64(
-                                        5.0,
-                                    ),
+                                    5.0,
                                 ),
                             ),
                         ),
                         Constant(
                             Num(
                                 ConstantNumber(
-                                    TotalOrderF64(
-                                        6.0,
-                                    ),
+                                    6.0,
                                 ),
                             ),
                         ),
@@ -571,6 +488,61 @@
                     ],
                     mutable: true,
                 },
+                [
+                    FreeVar {
+                        var: "unknown",
+                        ast_path: [
+                            Program(
+                                Script,
+                            ),
+                            Script(
+                                Body(
+                                    3,
+                                ),
+                            ),
+                            Stmt(
+                                Decl,
+                            ),
+                            Decl(
+                                Var,
+                            ),
+                            VarDecl(
+                                Decls(
+                                    0,
+                                ),
+                            ),
+                            VarDeclarator(
+                                Init,
+                            ),
+                            Expr(
+                                Call,
+                            ),
+                            CallExpr(
+                                Args(
+                                    0,
+                                ),
+                            ),
+                            ExprOrSpread(
+                                Expr,
+                            ),
+                            Expr(
+                                Array,
+                            ),
+                            ArrayLit(
+                                Elems(
+                                    3,
+                                ),
+                            ),
+                            ExprOrSpread(
+                                Expr,
+                            ),
+                            Expr(
+                                Ident,
+                            ),
+                        ],
+                        span: 171..178,
+                    },
+                ],
             ),
         ],
         ast_path: [
@@ -616,27 +588,21 @@
                             Constant(
                                 Num(
                                     ConstantNumber(
-                                        TotalOrderF64(
-                                            1.0,
-                                        ),
+                                        1.0,
                                     ),
                                 ),
                             ),
                             Constant(
                                 Num(
                                     ConstantNumber(
-                                        TotalOrderF64(
-                                            2.0,
-                                        ),
+                                        2.0,
                                     ),
                                 ),
                             ),
                             Constant(
                                 Num(
                                     ConstantNumber(
-                                        TotalOrderF64(
-                                            3.0,
-                                        ),
+                                        3.0,
                                     ),
                                 ),
                             ),
@@ -649,9 +615,7 @@
             Constant(
                 Num(
                     ConstantNumber(
-                        TotalOrderF64(
-                            0.0,
-                        ),
+                        0.0,
                     ),
                 ),
             ),
@@ -663,6 +627,95 @@
                 ),
             ),
         ),
+        base_effects: [
+            Member {
+                obj: Array {
+                    total_nodes: 5,
+                    items: [
+                        Array {
+                            total_nodes: 4,
+                            items: [
+                                Constant(
+                                    Num(
+                                        ConstantNumber(
+                                            1.0,
+                                        ),
+                                    ),
+                                ),
+                                Constant(
+                                    Num(
+                                        ConstantNumber(
+                                            2.0,
+                                        ),
+                                    ),
+                                ),
+                                Constant(
+                                    Num(
+                                        ConstantNumber(
+                                            3.0,
+                                        ),
+                                    ),
+                                ),
+                            ],
+                            mutable: true,
+                        },
+                    ],
+                    mutable: true,
+                },
+                prop: Constant(
+                    Num(
+                        ConstantNumber(
+                            0.0,
+                        ),
+                    ),
+                ),
+                base_effects: [],
+                ast_path: [
+                    Program(
+                        Script,
+                    ),
+                    Script(
+                        Body(
+                            4,
+                        ),
+                    ),
+                    Stmt(
+                        Decl,
+                    ),
+                    Decl(
+                        Var,
+                    ),
+                    VarDecl(
+                        Decls(
+                            0,
+                        ),
+                    ),
+                    VarDeclarator(
+                        Init,
+                    ),
+                    Expr(
+                        Call,
+                    ),
+                    CallExpr(
+                        Callee,
+                    ),
+                    Callee(
+                        Expr,
+                    ),
+                    Expr(
+                        Member,
+                    ),
+                    MemberExpr(
+                        Obj,
+                    ),
+                    Expr(
+                        Member,
+                    ),
+                ],
+                span: 200..214,
+                usage: Access,
+            },
+        ],
         ast_path: [
             Program(
                 Script,
@@ -700,141 +753,7 @@
             ),
         ],
         span: 200..221,
-    },
-    Member {
-        obj: Array {
-            total_nodes: 5,
-            items: [
-                Array {
-                    total_nodes: 4,
-                    items: [
-                        Constant(
-                            Num(
-                                ConstantNumber(
-                                    TotalOrderF64(
-                                        1.0,
-                                    ),
-                                ),
-                            ),
-                        ),
-                        Constant(
-                            Num(
-                                ConstantNumber(
-                                    TotalOrderF64(
-                                        2.0,
-                                    ),
-                                ),
-                            ),
-                        ),
-                        Constant(
-                            Num(
-                                ConstantNumber(
-                                    TotalOrderF64(
-                                        3.0,
-                                    ),
-                                ),
-                            ),
-                        ),
-                    ],
-                    mutable: true,
-                },
-            ],
-            mutable: true,
-        },
-        prop: Constant(
-            Num(
-                ConstantNumber(
-                    TotalOrderF64(
-                        0.0,
-                    ),
-                ),
-            ),
-        ),
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    4,
-                ),
-            ),
-            Stmt(
-                Decl,
-            ),
-            Decl(
-                Var,
-            ),
-            VarDecl(
-                Decls(
-                    0,
-                ),
-            ),
-            VarDeclarator(
-                Init,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Callee,
-            ),
-            Callee(
-                Expr,
-            ),
-            Expr(
-                Member,
-            ),
-            MemberExpr(
-                Obj,
-            ),
-            Expr(
-                Member,
-            ),
-        ],
-        span: 200..214,
-    },
-    FreeVar {
-        var: "unknown",
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    4,
-                ),
-            ),
-            Stmt(
-                Decl,
-            ),
-            Decl(
-                Var,
-            ),
-            VarDecl(
-                Decls(
-                    0,
-                ),
-            ),
-            VarDeclarator(
-                Init,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    3,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Ident,
-            ),
-        ],
-        span: 231..238,
+        usage: Escapes,
     },
     MemberCall {
         obj: Member(
@@ -848,27 +767,21 @@
                             Constant(
                                 Num(
                                     ConstantNumber(
-                                        TotalOrderF64(
-                                            1.0,
-                                        ),
+                                        1.0,
                                     ),
                                 ),
                             ),
                             Constant(
                                 Num(
                                     ConstantNumber(
-                                        TotalOrderF64(
-                                            2.0,
-                                        ),
+                                        2.0,
                                     ),
                                 ),
                             ),
                             Constant(
                                 Num(
                                     ConstantNumber(
-                                        TotalOrderF64(
-                                            3.0,
-                                        ),
+                                        3.0,
                                     ),
                                 ),
                             ),
@@ -881,9 +794,7 @@
             Constant(
                 Num(
                     ConstantNumber(
-                        TotalOrderF64(
-                            0.0,
-                        ),
+                        0.0,
                     ),
                 ),
             ),
@@ -900,39 +811,80 @@
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                4.0,
-                            ),
+                            4.0,
                         ),
                     ),
                 ),
+                [],
             ),
             Value(
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                5.0,
-                            ),
+                            5.0,
                         ),
                     ),
                 ),
+                [],
             ),
             Value(
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                6.0,
-                            ),
+                            6.0,
                         ),
                     ),
                 ),
+                [],
             ),
             Value(
                 FreeVar(
                     "unknown",
                 ),
+                [
+                    FreeVar {
+                        var: "unknown",
+                        ast_path: [
+                            Program(
+                                Script,
+                            ),
+                            Script(
+                                Body(
+                                    4,
+                                ),
+                            ),
+                            Stmt(
+                                Decl,
+                            ),
+                            Decl(
+                                Var,
+                            ),
+                            VarDecl(
+                                Decls(
+                                    0,
+                                ),
+                            ),
+                            VarDeclarator(
+                                Init,
+                            ),
+                            Expr(
+                                Call,
+                            ),
+                            CallExpr(
+                                Args(
+                                    3,
+                                ),
+                            ),
+                            ExprOrSpread(
+                                Expr,
+                            ),
+                            Expr(
+                                Ident,
+                            ),
+                        ],
+                        span: 231..238,
+                    },
+                ],
             ),
         ],
         ast_path: [
@@ -976,12 +928,11 @@
         prop: Constant(
             Num(
                 ConstantNumber(
-                    TotalOrderF64(
-                        1.0,
-                    ),
+                    1.0,
                 ),
             ),
         ),
+        base_effects: [],
         ast_path: [
             Program(
                 Script,
@@ -1010,6 +961,7 @@
             ),
         ],
         span: 304..313,
+        usage: Escapes,
     },
     Member {
         obj: Variable(
@@ -1025,6 +977,7 @@
                 ),
             ),
         ),
+        base_effects: [],
         ast_path: [
             Program(
                 Script,
@@ -1062,6 +1015,7 @@
             ),
         ],
         span: 348..360,
+        usage: Escapes,
     },
     MemberCall {
         obj: Variable(
@@ -1085,33 +1039,28 @@
                         Constant(
                             Num(
                                 ConstantNumber(
-                                    TotalOrderF64(
-                                        7.0,
-                                    ),
+                                    7.0,
                                 ),
                             ),
                         ),
                         Constant(
                             Num(
                                 ConstantNumber(
-                                    TotalOrderF64(
-                                        8.0,
-                                    ),
+                                    8.0,
                                 ),
                             ),
                         ),
                         Constant(
                             Num(
                                 ConstantNumber(
-                                    TotalOrderF64(
-                                        9.0,
-                                    ),
+                                    9.0,
                                 ),
                             ),
                         ),
                     ],
                     mutable: true,
                 },
+                [],
             ),
         ],
         ast_path: [

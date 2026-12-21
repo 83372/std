@@ -1,22 +1,19 @@
-import React, { useLayoutEffect, useRef } from 'react'
+import React from 'react'
 import { usePanelRouterContext } from '../../../../menu/context'
 import { css } from '../../../../utils/css'
 
 interface DevToolsHeaderProps {
   title: React.ReactNode
   children?: React.ReactNode
+  onClose?: () => void
 }
 export function DevToolsHeader({
   title,
   children,
+  onClose,
   ref,
 }: DevToolsHeaderProps & { ref?: React.Ref<HTMLDivElement> }) {
   const { setPanel } = usePanelRouterContext()
-  const buttonRef = useRef<HTMLButtonElement>(null)
-  useLayoutEffect(() => {
-    buttonRef.current?.focus()
-  }, [])
-
   return (
     <div
       style={{
@@ -43,10 +40,13 @@ export function DevToolsHeader({
       </h3>
       {children}
       <button
-        ref={buttonRef}
         id="_next-devtools-panel-close"
         className="dev-tools-info-close-button"
         onClick={() => {
+          if (onClose) {
+            onClose()
+            return
+          }
           setPanel('panel-selector')
         }}
         aria-label="Close devtools panel"
@@ -55,6 +55,9 @@ export function DevToolsHeader({
           border: 'none',
           cursor: 'pointer',
           padding: '4px',
+          // The icon is inset inside its hit area; pull the button out so the
+          // X itself ends at the header's padding, in line with the content.
+          marginRight: '-8px',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',

@@ -97,14 +97,19 @@ pub async fn get_app_page_entry(
 
     let file = File::from(result.build());
     let source = VirtualSource::new_with_ident(
-        source.ident().with_query(RcStr::from(format!("?{query}"))),
+        source
+            .ident()
+            .owned()
+            .await?
+            .with_query(RcStr::from(format!("?{query}")))
+            .into_vc(),
         AssetContent::file(FileContent::Content(file).cell()),
     );
 
     let mut rsc_entry = module_asset_context
         .process(
             Vc::upcast(source),
-            ReferenceType::Internal(ResolvedVc::cell(inner_assets)),
+            ReferenceType::Internal(ResolvedVc::cell(inner_assets.into())),
         )
         .module();
 
@@ -209,7 +214,7 @@ async fn wrap_edge_page(
     let wrapped = asset_context
         .process(
             source,
-            ReferenceType::Internal(ResolvedVc::cell(inner_assets)),
+            ReferenceType::Internal(ResolvedVc::cell(inner_assets.into())),
         )
         .module();
 

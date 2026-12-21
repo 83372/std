@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use turbo_rcstr::rcstr;
-use turbo_tasks::{FxIndexMap, ResolvedVc, Vc, turbobail};
+use turbo_tasks::{OrderedAutoMap, ResolvedVc, Vc, turbobail};
 use turbo_tasks_fs::{File, FileContent, FileSystemPath};
 use turbopack_core::{
     asset::AssetContent,
@@ -14,13 +14,13 @@ use turbopack_core::{
 use turbopack_ecmascript::utils::StringifyJs;
 
 #[turbo_tasks::value(transparent)]
-pub struct BootstrapConfig(#[bincode(with = "turbo_bincode::indexmap")] FxIndexMap<String, String>);
+pub struct BootstrapConfig(OrderedAutoMap<String, String>);
 
 #[turbo_tasks::value_impl]
 impl BootstrapConfig {
     #[turbo_tasks::function]
     pub fn empty() -> Vc<Self> {
-        Vc::cell(FxIndexMap::default())
+        Vc::cell(OrderedAutoMap::default())
     }
 }
 
@@ -33,8 +33,8 @@ pub async fn bootstrap(
     inner_assets: Vc<InnerAssets>,
     config: Vc<BootstrapConfig>,
 ) -> Result<Vc<Box<dyn EvaluatableAsset>>> {
-    let path = asset.ident().path().await?;
-    let Some(path) = base_path.get_path_to(&path) else {
+    let asset_ident = asset.ident().await?;
+    let Some(path) = base_path.get_path_to(&asset_ident.path) else {
         turbobail!("asset {} is not in base path {base_path}", asset.ident())
     };
     let path = if let Some((name, ext)) = path.rsplit_once('.') {
@@ -52,7 +52,7 @@ pub async fn bootstrap(
     let config_asset = asset_context
         .process(
             Vc::upcast(VirtualSource::new(
-                asset.ident().path().await?.join("bootstrap-config.ts")?,
+                asset_ident.path.join("bootstrap-config.ts")?,
                 AssetContent::file(
                     FileContent::Content(File::from(
                         config
@@ -70,9 +70,10 @@ pub async fn bootstrap(
         .to_resolved()
         .await?;
 
-    let mut inner_assets = inner_assets.owned().await?;
-    inner_assets.insert(rcstr!("ENTRY"), asset);
-    inner_assets.insert(rcstr!("BOOTSTRAP_CONFIG"), config_asset);
+    let inner_assets = inner_assets.await?.extend([
+        (rcstr!("ENTRY"), asset),
+        (rcstr!("BOOTSTRAP_CONFIG"), config_asset),
+    ]);
 
     let asset = asset_context
         .process(

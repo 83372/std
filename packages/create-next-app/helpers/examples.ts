@@ -1,4 +1,4 @@
-/* eslint-disable import/no-extraneous-dependencies */
+/* oxlint-disable import-js/no-extraneous-dependencies */
 import { Readable } from 'node:stream'
 import { sep, posix } from 'node:path'
 import { pipeline } from 'node:stream/promises'
@@ -67,10 +67,13 @@ export function hasRepo({
   branch,
   filePath,
 }: RepoInfo): Promise<boolean> {
-  const contentsUrl = `https://api.github.com/repos/${username}/${name}/contents`
-  const packagePath = `${filePath ? `/${filePath}` : ''}/package.json`
+  // Avoid GitHub's low unauthenticated API rate limit. create-next-app only
+  // needs to verify that the example's package.json can be downloaded.
+  const packagePath = `${filePath ? `${filePath}/` : ''}package.json`
 
-  return isUrlOk(contentsUrl + packagePath + `?ref=${branch}`)
+  return isUrlOk(
+    `https://raw.githubusercontent.com/${username}/${name}/${branch}/${packagePath}`
+  )
 }
 
 export function existsInRepo(nameOrUrl: string): Promise<boolean> {

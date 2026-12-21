@@ -1,20 +1,21 @@
-use anyhow::Result;
+use anyhow::{Result, bail};
 use indoc::formatdoc;
+use smallvec::smallvec;
 use tracing::Instrument;
 use turbo_rcstr::rcstr;
 use turbo_tasks::{ResolvedVc, TryJoinIterExt, ValueToString, Vc};
 use turbopack_core::{
     chunk::{
-        AsyncModuleInfo, ChunkData, ChunkableModule, ChunkingContext, ChunkingContextExt,
-        ChunksData, ModuleChunkItemIdExt, availability_info::AvailabilityInfo,
+        AsyncModuleInfo, ChunkData, ChunkableModule, ChunkingContext, ChunksData,
+        ModuleChunkItemIdExt, OptionChunkGroupResult, availability_info::AvailabilityInfo,
     },
     ident::AssetIdent,
     module::{Module, ModuleSideEffects},
     module_graph::{
-        ModuleGraph, chunk_group_info::ChunkGroup, module_batch::ChunkableModuleOrBatch,
+        ModuleGraph, chunk_group_info::ChunkGroupKey, module_batch::ChunkableModuleOrBatch,
     },
     output::OutputAssetsWithReferenced,
-    reference::{ModuleReferences, SingleModuleReference},
+    reference::ModuleReferences,
 };
 
 use crate::{
@@ -51,39 +52,63 @@ impl AsyncLoaderModule {
     }
 
     #[turbo_tasks::function]
-    pub fn asset_ident_for(module: Vc<Box<dyn ChunkableModule>>) -> Vc<AssetIdent> {
-        module.ident().with_modifier(rcstr!("async loader"))
+    pub async fn asset_ident_for(module: Vc<Box<dyn ChunkableModule>>) -> Result<Vc<AssetIdent>> {
+        Ok(module
+            .ident()
+            .owned()
+            .await?
+            .with_modifier(rcstr!("async loader"))
+            .into_vc())
+    }
+
+    /// The chunk group this loader loads, or `None` when `inner` is already available and
+    /// nothing needs to be loaded.
+    #[turbo_tasks::function]
+    pub async fn chunk_group_result(
+        &self,
+        module_graph: Vc<ModuleGraph>,
+    ) -> Result<Vc<OptionChunkGroupResult>> {
+        let inner_module = ResolvedVc::upcast(self.inner);
+        let batches = module_graph
+            .module_batches(self.chunking_context.batching_config())
+            .await?;
+        let module_or_batch = batches.get_entry(inner_module).await?;
+        if let Some(chunkable_module_or_batch) =
+            ChunkableModuleOrBatch::from_module_or_batch(module_or_batch)
+            && self
+                .availability_info
+                .is_available(module_graph.to_resolved().await?, chunkable_module_or_batch)
+                .await?
+        {
+            return Ok(Vc::cell(None));
+        }
+        Ok(Vc::cell(Some(
+            self.chunking_context
+                .chunk_group(
+                    self.inner.ident(),
+                    smallvec![ChunkGroupKey::Async(inner_module)],
+                    module_graph,
+                    self.availability_info,
+                )
+                .to_resolved()
+                .await?,
+        )))
     }
 
     #[turbo_tasks::function]
     pub(super) async fn chunk_group(
-        &self,
+        self: Vc<Self>,
         module_graph: Vc<ModuleGraph>,
     ) -> Result<Vc<OutputAssetsWithReferenced>> {
-        if let Some(chunk_items) = self.availability_info.available_modules() {
-            let inner_module = ResolvedVc::upcast(self.inner);
-            let batches = module_graph
-                .module_batches(self.chunking_context.batching_config())
-                .await?;
-            let module_or_batch = batches.get_entry(inner_module).await?;
-            if let Some(chunkable_module_or_batch) =
-                ChunkableModuleOrBatch::from_module_or_batch(module_or_batch)
-                && *chunk_items.get(chunkable_module_or_batch.into()).await?
-            {
-                return Ok(OutputAssetsWithReferenced {
-                    assets: ResolvedVc::cell(vec![]),
-                    referenced_assets: ResolvedVc::cell(vec![]),
-                    references: ResolvedVc::cell(vec![]),
-                }
-                .cell());
+        let Some(chunk_group) = *self.chunk_group_result(module_graph).await? else {
+            return Ok(OutputAssetsWithReferenced {
+                assets: ResolvedVc::cell(vec![]),
+                referenced_assets: ResolvedVc::cell(vec![]),
+                references: ResolvedVc::cell(vec![]),
             }
-        }
-        Ok(self.chunking_context.chunk_group_assets(
-            self.inner.ident(),
-            ChunkGroup::Async(ResolvedVc::upcast(self.inner)),
-            module_graph,
-            self.availability_info,
-        ))
+            .cell());
+        };
+        Ok(chunk_group.output_assets_with_referenced())
     }
 
     #[turbo_tasks::function]
@@ -118,14 +143,7 @@ impl Module for AsyncLoaderModule {
 
     #[turbo_tasks::function]
     async fn references(self: Vc<Self>) -> Result<Vc<ModuleReferences>> {
-        Ok(Vc::cell(vec![ResolvedVc::upcast(
-            SingleModuleReference::new(
-                *ResolvedVc::upcast(self.await?.inner),
-                rcstr!("async module"),
-            )
-            .to_resolved()
-            .await?,
-        )]))
+        bail!("AsyncLoaderModule::references should never be called")
     }
 
     #[turbo_tasks::function]
@@ -265,8 +283,6 @@ impl EcmascriptChunkPlaceable for AsyncLoaderModule {
         _chunking_context: Vc<Box<dyn ChunkingContext>>,
         module_graph: Vc<ModuleGraph>,
     ) -> Result<Vc<AssetIdent>> {
-        let mut ident = self.ident();
-
         let this = self.await?;
 
         let nested_async_availability = this
@@ -286,11 +302,15 @@ impl EcmascriptChunkPlaceable for AsyncLoaderModule {
             this.availability_info.ident().await?
         };
 
-        if let Some(availability_ident) = availability_ident {
-            ident = ident.with_modifier(availability_ident)
-        }
-
-        Ok(ident)
+        Ok(if let Some(availability_ident) = availability_ident {
+            self.ident()
+                .owned()
+                .await?
+                .with_modifier(availability_ident)
+                .into_vc()
+        } else {
+            self.ident()
+        })
     }
 
     #[turbo_tasks::function]

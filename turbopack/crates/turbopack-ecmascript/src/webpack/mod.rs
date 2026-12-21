@@ -3,6 +3,7 @@ use swc_core::ecma::ast::Lit;
 use turbo_rcstr::{RcStr, rcstr};
 use turbo_tasks::{ResolvedVc, ValueToString, Vc};
 use turbopack_core::{
+    chunk::{ChunkingType, TracedMode},
     compile_time_info::CompileTimeInfo,
     file_source::FileSource,
     ident::AssetIdent,
@@ -52,8 +53,14 @@ impl WebpackModuleAsset {
 #[turbo_tasks::value_impl]
 impl Module for WebpackModuleAsset {
     #[turbo_tasks::function]
-    fn ident(&self) -> Vc<AssetIdent> {
-        self.source.ident().with_modifier(rcstr!("webpack"))
+    async fn ident(&self) -> Result<Vc<AssetIdent>> {
+        Ok(self
+            .source
+            .ident()
+            .owned()
+            .await?
+            .with_modifier(rcstr!("webpack"))
+            .into_vc())
     }
 
     #[turbo_tasks::function]
@@ -81,7 +88,7 @@ impl Module for WebpackModuleAsset {
 #[derive(ValueToString)]
 #[value_to_string("webpack chunk {}", self.chunk_id())]
 pub struct WebpackChunkAssetReference {
-    #[turbo_tasks(trace_ignore)]
+    #[turbo_tasks(unsafe_ignore)]
     #[bincode(with_serde)]
     pub chunk_id: Lit,
     pub runtime: ResolvedVc<WebpackRuntime>,
@@ -101,15 +108,13 @@ impl WebpackChunkAssetReference {
 
 #[turbo_tasks::value_impl]
 impl ModuleReference for WebpackChunkAssetReference {
-    #[turbo_tasks::function]
+    #[turbo_tasks::plain_function]
     async fn resolve_reference(&self) -> Result<Vc<ModuleResolveResult>> {
         let runtime = self.runtime.await?;
         Ok(match &*runtime {
-            WebpackRuntime::Webpack5 {
-                chunk_request_expr: _,
-                context_path,
-            } => {
-                // TODO determine filename from chunk_request_expr
+            WebpackRuntime::Webpack5 { context_path } => {
+                // TODO: Determine the filename from the chunk filename in `webpack_runtime()`,
+                // refer to `is_webpack_runtime()` in https://github.com/vercel/next.js/commit/f6d8529af54b78e913f0f743ab6cace851b32e4f for a partial implentation
                 let chunk_id = match &self.chunk_id {
                     Lit::Str(str) => str.value.to_string_lossy().into_owned(),
                     Lit::Num(num) => format!("{num}"),
@@ -132,6 +137,12 @@ impl ModuleReference for WebpackChunkAssetReference {
             WebpackRuntime::None => *ModuleResolveResult::unresolvable(),
         })
     }
+
+    fn chunking_type(&self) -> Option<ChunkingType> {
+        Some(ChunkingType::Traced {
+            mode: TracedMode::Transitive,
+        })
+    }
 }
 
 #[turbo_tasks::value(shared)]
@@ -146,7 +157,7 @@ pub struct WebpackEntryAssetReference {
 
 #[turbo_tasks::value_impl]
 impl ModuleReference for WebpackEntryAssetReference {
-    #[turbo_tasks::function]
+    #[turbo_tasks::plain_function]
     async fn resolve_reference(&self) -> Result<Vc<ModuleResolveResult>> {
         Ok(*ModuleResolveResult::module(ResolvedVc::upcast(
             WebpackModuleAsset::new(
@@ -158,6 +169,12 @@ impl ModuleReference for WebpackEntryAssetReference {
             .to_resolved()
             .await?,
         )))
+    }
+
+    fn chunking_type(&self) -> Option<ChunkingType> {
+        Some(ChunkingType::Traced {
+            mode: TracedMode::Transitive,
+        })
     }
 }
 
@@ -174,22 +191,24 @@ pub struct WebpackRuntimeAssetReference {
 
 #[turbo_tasks::value_impl]
 impl ModuleReference for WebpackRuntimeAssetReference {
-    #[turbo_tasks::function]
+    #[turbo_tasks::plain_function]
     async fn resolve_reference(&self) -> Result<Vc<ModuleResolveResult>> {
-        let options = self.origin.resolve_options();
+        let origin = self.origin.into_trait_ref().await?;
+        let options = origin.resolve_options();
 
         let options = apply_cjs_specific_options(options);
 
         let resolved = resolve(
-            self.origin.origin_path().await?.parent(),
+            origin.origin_path().parent(),
             ReferenceType::CommonJs(CommonJsReferenceSubType::Undefined),
             *self.request,
             options,
-        );
+        )
+        .await?;
 
         Ok(resolved
             .await?
-            .map_module(|source| async move {
+            .map_module(async |source| {
                 Ok(ModuleResolveResultItem::Module(ResolvedVc::upcast(
                     WebpackModuleAsset::new(
                         *source,
@@ -203,5 +222,11 @@ impl ModuleReference for WebpackRuntimeAssetReference {
             })
             .await?
             .cell())
+    }
+
+    fn chunking_type(&self) -> Option<ChunkingType> {
+        Some(ChunkingType::Traced {
+            mode: TracedMode::Transitive,
+        })
     }
 }

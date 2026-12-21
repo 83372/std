@@ -20,6 +20,7 @@ use std::{
 };
 
 use anyhow::{Context, Result};
+use futures::FutureExt;
 use hyper::{
     Request, Response, Server,
     server::{Builder, conn::AddrIncoming},
@@ -30,8 +31,9 @@ use socket2::{Domain, Protocol, Socket, Type};
 use tokio::task::JoinHandle;
 use tracing::{Instrument, Level, Span, event, info_span};
 use turbo_tasks::{
-    Effects, NonLocalValue, OperationVc, PrettyPrintError, TurboTasksApi, Vc, run_once_with_reason,
-    take_effects, trace::TraceRawVcs, util::FormatDuration,
+    Completion, Effects, NonLocalValue, OperationVc, PrettyPrintError, ResolvedVc, TurboTasksApi,
+    Vc, read_strongly_consistent_and_apply_effects, run_once_with_reason, take_effects,
+    util::FormatDuration,
 };
 use turbopack_core::issue::{IssueReporter, IssueSeverity, handle_issues};
 
@@ -55,13 +57,13 @@ where
     }
 }
 
-#[turbo_tasks::value(serialization = "none")]
+#[turbo_tasks::value(serialization = "skip")]
 struct ContentSourceWithIssues {
     source_op: OperationVc<Box<dyn ContentSource>>,
     effects: Effects,
 }
 
-#[turbo_tasks::function(operation)]
+#[turbo_tasks::function(operation, root)]
 async fn get_source_with_issues_operation(
     source_op: OperationVc<Box<dyn ContentSource>>,
 ) -> Result<Vc<ContentSourceWithIssues>> {
@@ -70,19 +72,32 @@ async fn get_source_with_issues_operation(
     Ok(ContentSourceWithIssues { source_op, effects }.cell())
 }
 
-#[derive(TraceRawVcs, Debug, NonLocalValue)]
+/// Applies all collected [`ContentSourceSideEffect`]s. The individual `apply()` reads happen
+/// *inside* this task (where eventually-consistent reads are legal); the caller reads the result
+/// strongly consistently so the work is finished before the response is observed.
+#[turbo_tasks::function(operation, root)]
+async fn apply_side_effects_operation(
+    side_effects: Vec<ResolvedVc<Box<dyn ContentSourceSideEffect>>>,
+) -> Result<Vc<Completion>> {
+    for side_effect in &side_effects {
+        side_effect.apply().await?;
+    }
+    Ok(Completion::new())
+}
+
+#[derive(Debug, NonLocalValue)]
 pub struct DevServerBuilder {
-    #[turbo_tasks(trace_ignore)]
+    #[turbo_tasks(unsafe_ignore)]
     pub addr: SocketAddr,
-    #[turbo_tasks(trace_ignore)]
+    #[turbo_tasks(unsafe_ignore)]
     server: Builder<AddrIncoming>,
 }
 
-#[derive(TraceRawVcs, NonLocalValue)]
+#[derive(NonLocalValue)]
 pub struct DevServer {
-    #[turbo_tasks(trace_ignore)]
+    #[turbo_tasks(unsafe_ignore)]
     pub addr: SocketAddr,
-    #[turbo_tasks(trace_ignore)]
+    #[turbo_tasks(unsafe_ignore)]
     pub future: Pin<Box<dyn Future<Output = Result<()>> + Send + 'static>>,
 }
 
@@ -125,7 +140,7 @@ impl DevServerBuilder {
     pub fn serve(
         self,
         turbo_tasks: Arc<dyn TurboTasksApi>,
-        source_provider: impl SourceProvider + NonLocalValue + TraceRawVcs + Sync,
+        source_provider: impl SourceProvider + NonLocalValue + Sync,
         get_issue_reporter: Arc<dyn Fn() -> Vc<Box<dyn IssueReporter>> + Send + Sync>,
     ) -> DevServer {
         let ongoing_side_effects = Arc::new(Mutex::new(VecDeque::<
@@ -223,9 +238,12 @@ impl DevServerBuilder {
                             let path = uri.path().to_string();
                             let source_with_issues_op =
                                 get_source_with_issues_operation(source_provider.get_source());
-                            let ContentSourceWithIssues { source_op, effects } =
-                                &*source_with_issues_op.read_strongly_consistent().await?;
-                            effects.apply().await?;
+                            let read = read_strongly_consistent_and_apply_effects(
+                                source_with_issues_op,
+                                |v| &v.effects,
+                            )
+                            .await?;
+                            let ContentSourceWithIssues { source_op, .. } = &*read;
                             handle_issues(
                                 source_with_issues_op,
                                 issue_reporter,
@@ -262,13 +280,17 @@ impl DevServerBuilder {
                                 );
                             }
                             if !side_effects.is_empty() {
+                                let side_effects: Vec<_> = side_effects.into_iter().collect();
                                 let join_handle = tokio::spawn(run_once_with_reason(
                                     tt.clone(),
                                     side_effects_reason,
                                     async move {
-                                        for side_effect in side_effects {
-                                            side_effect.apply().await?;
-                                        }
+                                        // Apply the side effects inside a dedicated `operation`
+                                        // task and read its result strongly consistently, so this
+                                        // top-level task performs no eventually-consistent read.
+                                        apply_side_effects_operation(side_effects)
+                                            .read_strongly_consistent()
+                                            .await?;
                                         Ok(())
                                     },
                                 ));
@@ -280,8 +302,9 @@ impl DevServerBuilder {
                         })
                         .await
                     };
-                    async move {
-                        match future.await {
+                    // `map` instead of an `async` block, which would store `future` twice.
+                    future
+                        .map(move |result| match result {
                             Ok(r) => Ok::<_, hyper::http::Error>(r),
                             Err(e) => {
                                 println!(
@@ -293,9 +316,8 @@ impl DevServerBuilder {
                                     .status(500)
                                     .body(hyper::Body::from(format!("{}", PrettyPrintError(&e))))?)
                             }
-                        }
-                    }
-                    .instrument(request_span)
+                        })
+                        .instrument(request_span)
                 };
                 anyhow::Ok(service_fn(handler))
             }

@@ -4,9 +4,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use serde_json::Value as JsonValue;
 use turbo_rcstr::{RcStr, rcstr};
-use turbo_tasks::{
-    NonLocalValue, ReadRef, ResolvedVc, Vc, debug::ValueDebugFormat, trace::TraceRawVcs,
-};
+use turbo_tasks::{NonLocalValue, ReadRef, ResolvedVc, Vc, debug::ValueDebugFormat};
 use turbo_tasks_fs::{FileJsonContent, FileSystemPath};
 
 use super::issue::Issue;
@@ -19,7 +17,7 @@ use crate::{
 /// PackageJson wraps the parsed JSON content of a `package.json` file. The
 /// wrapper is necessary so that we can reference the [FileJsonContent]'s inner
 /// [serde_json::Value] without cloning it.
-#[derive(PartialEq, Eq, ValueDebugFormat, TraceRawVcs, NonLocalValue)]
+#[derive(PartialEq, Eq, ValueDebugFormat, NonLocalValue)]
 pub struct PackageJson(ReadRef<FileJsonContent>);
 
 impl Deref for PackageJson {
@@ -32,7 +30,7 @@ impl Deref for PackageJson {
     }
 }
 
-#[turbo_tasks::value(transparent, serialization = "none")]
+#[turbo_tasks::value(transparent, serialization = "skip")]
 pub struct OptionPackageJson(Option<PackageJson>);
 
 /// Reads a package.json file (if it exists). If the file is unparsable, it
@@ -82,7 +80,7 @@ impl Issue for PackageJsonIssue {
     }
 
     async fn file_path(&self) -> Result<FileSystemPath> {
-        self.source.file_path().owned().await
+        self.source.file_path().await
     }
 
     async fn description(&self) -> Result<Option<StyledString>> {

@@ -1,8 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react'
 
 import { DevToolsIndicator } from './devtools-indicator'
-import { withShadowPortal } from '../../storybook/with-shadow-portal'
-import { withDevOverlayContexts } from '../../storybook/with-dev-overlay-contexts'
+import { withShadowPortal } from '../../../../../.storybook/decorators/with-shadow-portal'
+import { withDevOverlayContexts } from '../../../../../.storybook/decorators/with-dev-overlay-contexts'
 import { INITIAL_OVERLAY_STATE, type OverlayState } from '../../shared'
 
 const meta: Meta<typeof DevToolsIndicator> = {
@@ -61,5 +61,30 @@ export const MultipleErrors: Story = {
       state,
       totalErrorCount: 3,
     }),
+  ],
+}
+
+export const EdgePlacement: StoryObj<{
+  position: OverlayState['devToolsPosition']
+  compiling: boolean
+}> = {
+  args: { position: 'bottom-right', compiling: false },
+  argTypes: {
+    position: {
+      control: 'inline-radio',
+      options: ['top-left', 'top-right', 'bottom-left', 'bottom-right'],
+    },
+    compiling: { control: 'boolean' },
+  },
+  decorators: [
+    (Story, { args }) =>
+      withDevOverlayContexts({
+        state: {
+          ...state,
+          devToolsPosition: args.position,
+          buildingIndicator: args.compiling,
+        },
+        totalErrorCount: 11,
+      })(Story),
   ],
 }

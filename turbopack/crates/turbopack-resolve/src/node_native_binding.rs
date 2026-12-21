@@ -11,6 +11,7 @@ use turbo_tasks_fs::{
 };
 use turbopack_core::{
     asset::{Asset, AssetContent},
+    chunk::{ChunkingType, TracedMode},
     file_source::FileSource,
     raw_module::RawModule,
     reference::ModuleReference,
@@ -61,7 +62,7 @@ impl NodePreGypConfigReference {
 
 #[turbo_tasks::value_impl]
 impl ModuleReference for NodePreGypConfigReference {
-    #[turbo_tasks::function]
+    #[turbo_tasks::plain_function]
     async fn resolve_reference(&self) -> Result<Vc<ModuleResolveResult>> {
         resolve_node_pre_gyp_files(
             self.context_dir.clone(),
@@ -70,6 +71,12 @@ impl ModuleReference for NodePreGypConfigReference {
             self.collect_affecting_sources,
         )
         .await
+    }
+
+    fn chunking_type(&self) -> Option<ChunkingType> {
+        Some(ChunkingType::Traced {
+            mode: TracedMode::Transitive,
+        })
     }
 }
 
@@ -95,14 +102,14 @@ async fn resolve_node_pre_gyp_files(
         collect_affecting_sources,
         true,
     )
-    .first_source()
     .await?;
     let compile_target = compile_target.await?;
-    if let Some(config_asset) = *config
+    if let Some(config_asset) = config.first_source()
         && let AssetContent::File(file) = &*config_asset.content().await?
         && let FileContent::Content(config_file) = &*file.await?
     {
-        let config_file_path = config_asset.ident().path().owned().await?;
+        let config_asset_ident = config_asset.ident().await?;
+        let config_file_path = &config_asset_ident.path;
         let mut affecting_paths = vec![config_file_path.clone()];
         let config_file_dir = config_file_path.parent();
         let node_pre_gyp_config: NodePreGypConfigJson =
@@ -131,13 +138,19 @@ async fn resolve_node_pre_gyp_files(
                 .into();
 
             // Find all dynamic libraries in the given directory.
+            // DETERMINISM: Sort libraries before inserting into the ordered sources map.
             if let DirectoryContent::Entries(entries) = &*config_file_dir
                 .join(&native_binding_path)?
                 .read_dir()
                 .await?
             {
                 let extension = compile_target.dylib_ext();
-                for (key, entry) in entries.iter().filter(|(k, _)| k.ends_with(extension)) {
+                let mut entries = entries
+                    .iter()
+                    .filter(|(key, _)| key.ends_with(extension))
+                    .collect::<Vec<_>>();
+                entries.sort_unstable_by_key(|(a, _)| *a);
+                for (key, entry) in entries {
                     if let DirectoryEntry::File(dylib) | DirectoryEntry::Symlink(dylib) = entry {
                         sources.insert(
                             format!("{native_binding_path}/{key}").into(),
@@ -160,6 +173,7 @@ async fn resolve_node_pre_gyp_files(
                 );
             }
         }
+        // DETERMINISM: Sort dependencies before collecting sources and symlink affecting paths.
         if let DirectoryContent::Entries(entries) = &*config_file_dir
             // TODO
             // read the dependencies path from `bindings.gyp`
@@ -167,7 +181,9 @@ async fn resolve_node_pre_gyp_files(
             .read_dir()
             .await?
         {
-            for (key, entry) in entries.iter() {
+            let mut entries = entries.iter().collect::<Vec<_>>();
+            entries.sort_unstable_by_key(|(a, _)| *a);
+            for (key, entry) in entries {
                 match entry {
                     DirectoryEntry::File(dylib) => {
                         sources.insert(
@@ -184,9 +200,7 @@ async fn resolve_node_pre_gyp_files(
                             format!("deps/lib/{key}").into(),
                             Vc::upcast(FileSource::new(match &realpath_with_links.path_result {
                                 Ok(path) => path.clone(),
-                                Err(e) => {
-                                    bail!(e.as_error_message(dylib, &realpath_with_links).await?)
-                                }
+                                Err(error) => bail!(error.clone()),
                             })),
                         );
                     }
@@ -197,7 +211,7 @@ async fn resolve_node_pre_gyp_files(
         return Ok(*ModuleResolveResult::modules_with_affecting_sources(
             sources
                 .into_iter()
-                .map(|(key, source)| async move {
+                .map(async |(key, source)| {
                     Ok((
                         RequestKey::new(key),
                         ResolvedVc::upcast(RawModule::new(source).to_resolved().await?),
@@ -207,9 +221,7 @@ async fn resolve_node_pre_gyp_files(
                 .await?,
             affecting_paths
                 .into_iter()
-                .map(|p| async move {
-                    anyhow::Ok(ResolvedVc::upcast(FileSource::new(p).to_resolved().await?))
-                })
+                .map(async |p| Ok(ResolvedVc::upcast(FileSource::new(p).to_resolved().await?)))
                 .try_join()
                 .await?,
         ));
@@ -244,7 +256,7 @@ impl NodeGypBuildReference {
 
 #[turbo_tasks::value_impl]
 impl ModuleReference for NodeGypBuildReference {
-    #[turbo_tasks::function]
+    #[turbo_tasks::plain_function]
     async fn resolve_reference(&self) -> Result<Vc<ModuleResolveResult>> {
         resolve_node_gyp_build_files(
             self.context_dir.clone(),
@@ -252,6 +264,12 @@ impl ModuleReference for NodeGypBuildReference {
             self.compile_target,
         )
         .await
+    }
+
+    fn chunking_type(&self) -> Option<ChunkingType> {
+        Some(ChunkingType::Traced {
+            mode: TracedMode::Transitive,
+        })
     }
 }
 
@@ -272,9 +290,11 @@ async fn resolve_node_gyp_build_files(
         collect_affecting_sources,
         true,
     );
-    if let [binding_gyp] = &gyp_file.primary_sources().await?[..] {
+    let gyp_file = gyp_file.await?;
+    let mut primary_sources = gyp_file.primary_sources();
+    if let (Some(binding_gyp), None) = (primary_sources.next(), primary_sources.next()) {
         let mut merged_affecting_sources = if collect_affecting_sources {
-            gyp_file.await?.get_affecting_sources().collect::<Vec<_>>()
+            gyp_file.get_affecting_sources().collect::<Vec<_>>()
         } else {
             Vec::new()
         };
@@ -308,7 +328,7 @@ async fn resolve_node_gyp_build_files(
                 return Ok(*ModuleResolveResult::modules_with_affecting_sources(
                     resolved
                         .into_iter()
-                        .map(|(key, source)| async move {
+                        .map(async |(key, source)| {
                             Ok((
                                 RequestKey::new(key),
                                 ResolvedVc::upcast(RawModule::new(*source).to_resolved().await?),
@@ -365,7 +385,7 @@ impl NodeBindingsReference {
 
 #[turbo_tasks::value_impl]
 impl ModuleReference for NodeBindingsReference {
-    #[turbo_tasks::function]
+    #[turbo_tasks::plain_function]
     async fn resolve_reference(&self) -> Result<Vc<ModuleResolveResult>> {
         resolve_node_bindings_files(
             self.context_dir.clone(),
@@ -373,6 +393,12 @@ impl ModuleReference for NodeBindingsReference {
             self.collect_affecting_sources,
         )
         .await
+    }
+
+    fn chunking_type(&self) -> Option<ChunkingType> {
+        Some(ChunkingType::Traced {
+            mode: TracedMode::Transitive,
+        })
     }
 }
 
@@ -398,9 +424,8 @@ async fn resolve_node_bindings_files(
             collect_affecting_sources,
             true,
         )
-        .first_source()
         .await?;
-        if let Some(asset) = *resolved
+        if let Some(asset) = resolved.first_source()
             && let AssetContent::File(file) = &*asset.content().await?
             && let FileContent::Content(_) = &*file.await?
         {
@@ -414,7 +439,7 @@ async fn resolve_node_bindings_files(
         root_context_dir = parent;
     }
 
-    let try_path = |sub_path: RcStr| async move {
+    let try_path = async |sub_path: RcStr| {
         let path = root_context_dir.join(&sub_path)?;
         Ok(
             if matches!(*path.get_type().await?, FileSystemEntryType::File) {
@@ -434,7 +459,7 @@ async fn resolve_node_bindings_files(
 
     let modules = BINDINGS_TRY
         .iter()
-        .map(|try_dir| try_path.clone()(format!("{}/{}", try_dir, &file_name).into()))
+        .map(|try_dir| try_path(format!("{}/{}", try_dir, file_name).into()))
         .try_flat_join()
         .await?;
     Ok(*ModuleResolveResult::modules(modules))

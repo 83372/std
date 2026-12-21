@@ -1,4 +1,4 @@
-/* eslint-disable import/no-extraneous-dependencies */
+/* oxlint-disable import-js/no-extraneous-dependencies */
 declare module 'next/package.json'
 declare module 'next/dist/compiled/postcss-value-parser'
 declare module 'next/dist/compiled/icss-utils'
@@ -206,7 +206,7 @@ declare module 'react-server-dom-webpack/server.edge' {
     reference: T,
     id: string,
     exportName: string | null
-  ): unknown
+  ): T
 
   export function createClientModuleProxy(moduleId: string): unknown
 }
@@ -240,7 +240,6 @@ declare module 'react-server-dom-webpack/server.node' {
           ) => boolean)
         | undefined
       onError?: (error: unknown) => void
-      signal?: AbortSignal
       // React's Node API expects debugChannel to be a Node.js Writable
       // (has .write()), Duplex (has .read()), or WebSocket (has .send()).
       // This differs from the web API which expects { readable?, writable? }.
@@ -279,17 +278,17 @@ declare module 'react-server-dom-webpack/server.node' {
     ...args: unknown[]
   ): TemporaryReferenceSet
 
-  export function decodeReplyFromBusboy(
+  export function decodeReplyFromBusboy<T>(
     busboyStream: Busboy,
     webpackMap: ServerManifest,
     options?: { temporaryReferences?: TemporaryReferenceSet }
-  ): Promise<unknown[]>
+  ): Promise<T>
 
   export function decodeReply<T>(
     body: string | FormData,
     webpackMap: ServerManifest,
     options?: { temporaryReferences?: TemporaryReferenceSet }
-  ): Promise<T[]>
+  ): Promise<T>
 
   export function decodeAction(
     body: FormData,
@@ -485,9 +484,7 @@ declare module 'next/dist/compiled/@next/react-refresh-utils/dist/ReactRefreshWe
 }
 
 declare module 'next/dist/compiled/commander' {
-  import commander from 'commander'
   export * from 'commander'
-  export default commander
 }
 
 declare module 'next/dist/compiled/node-html-parser' {
@@ -496,10 +493,6 @@ declare module 'next/dist/compiled/node-html-parser' {
 
 declare module 'next/dist/compiled/@mswjs/interceptors/ClientRequest' {
   export * from '@mswjs/interceptors/ClientRequest'
-}
-
-declare module 'next/dist/compiled/jest-worker' {
-  export * from 'jest-worker'
 }
 
 // TODO: Use tsconfig#paths instead
@@ -568,11 +561,6 @@ declare module 'next/dist/compiled/image-detector/detector.js' {
 
 declare module 'next/dist/compiled/@hapi/accept' {
   import m from '@hapi/accept'
-  export = m
-}
-
-declare module 'next/dist/compiled/acorn' {
-  import m from 'acorn'
   export = m
 }
 
@@ -690,8 +678,8 @@ declare module 'next/dist/compiled/gzip-size' {
   import m from 'gzip-size'
   export = m
 }
-declare module 'next/dist/compiled/http-proxy' {
-  import m from 'http-proxy'
+declare module 'next/dist/compiled/httpxy' {
+  import * as m from 'httpxy'
   export = m
 }
 declare module 'next/dist/compiled/is-docker' {
@@ -706,8 +694,8 @@ declare module 'next/dist/compiled/json5' {
   import m from 'json5'
   export = m
 }
-declare module 'next/dist/compiled/jsonwebtoken' {
-  import m from 'jsonwebtoken'
+declare module 'next/dist/compiled/fast-jwt' {
+  import * as m from 'fast-jwt'
   export = m
 }
 declare module 'next/dist/compiled/lodash.curry' {
@@ -750,6 +738,10 @@ declare module 'next/dist/compiled/string-hash' {
   import m from 'string-hash'
   export = m
 }
+declare module 'next/dist/compiled/hash.js/sha256' {
+  import { sha256 } from 'hash.js'
+  export = sha256
+}
 declare module 'next/dist/compiled/ua-parser-js' {
   import m from 'ua-parser-js'
   export = m
@@ -759,8 +751,7 @@ declare module 'next/dist/compiled/strip-ansi' {
   export = m
 }
 declare module 'next/dist/compiled/@vercel/blob' {
-  import m from '@vercel/blob'
-  export = m
+  export * from '@vercel/blob'
 }
 declare module 'next/dist/compiled/@vercel/nft' {
   import m from '@vercel/nft'
@@ -823,6 +814,10 @@ declare module 'next/dist/compiled/ws' {
 declare module 'next/dist/compiled/@vercel/routing-utils' {
   import m from '@vercel/routing-utils/dist/superstatic'
   export = m
+}
+
+declare module 'next/dist/compiled/@vercel/detect-agent' {
+  export * from '@vercel/detect-agent'
 }
 
 declare module 'next/dist/compiled/@modelcontextprotocol/sdk/server/mcp' {
@@ -914,7 +909,7 @@ declare namespace NodeJS {
 }
 
 declare module 'next/dist/compiled/watchpack' {
-  import { EventEmitter } from 'events'
+  import type { EventEmitter } from 'events'
 
   class Watchpack extends EventEmitter {
     constructor(options?: any)
@@ -974,7 +969,7 @@ declare module 'next/dist/compiled/webpack-sources3' {
 }
 
 declare module 'next/dist/compiled/webpack/webpack' {
-  import { type Compilation, Module } from 'webpack'
+  import type { Compilation, Module } from 'webpack'
 
   export function init(): void
   export let BasicEvaluatedExpression: any

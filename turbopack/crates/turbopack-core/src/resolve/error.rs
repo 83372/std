@@ -9,29 +9,57 @@ use crate::{
         Issue, IssueExt, IssueSeverity, IssueSource, IssueStage, StyledString,
         resolve::ResolvingIssue,
     },
-    reference_type::ReferenceType,
+    reference_type::{EcmaScriptModulesReferenceSubType, ReferenceType, UrlReferenceSubType},
     resolve::{
-        ModuleResolveResult, ResolveErrorMode, ResolveResult, options::ResolveOptions,
-        origin::ResolveOrigin, parse::Request,
+        ModuleResolveResult, ModuleResolveResultItem, ResolveErrorMode, ResolveResult,
+        options::ResolveOptions, parse::Request, pattern::Pattern,
     },
 };
 
 pub async fn handle_resolve_error(
     result: Vc<ModuleResolveResult>,
     reference_type: ReferenceType,
-    origin: Vc<Box<dyn ResolveOrigin>>,
+    origin_path: FileSystemPath,
     request: Vc<Request>,
     resolve_options: Vc<ResolveOptions>,
     error_mode: ResolveErrorMode,
 
     source: Option<IssueSource>,
 ) -> Result<Vc<ModuleResolveResult>> {
-    Ok(match result.await {
-        Ok(result_ref) => {
-            if result_ref.is_unresolvable_ref() {
+    handle_resolve_result(
+        Ok(result),
+        reference_type,
+        origin_path,
+        request,
+        resolve_options,
+        error_mode,
+        source,
+    )
+    .await
+}
+
+/// Like [`handle_resolve_error`], for a resolution that ran inline (such as
+/// [`crate::context::AssetContext::resolve_asset`]) and so can fail before it produces a result.
+/// That error is reported the same way as a failed result.
+pub async fn handle_resolve_result(
+    result: Result<Vc<ModuleResolveResult>>,
+    reference_type: ReferenceType,
+    origin_path: FileSystemPath,
+    request: Vc<Request>,
+    resolve_options: Vc<ResolveOptions>,
+    error_mode: ResolveErrorMode,
+    source: Option<IssueSource>,
+) -> Result<Vc<ModuleResolveResult>> {
+    let result = match result {
+        Ok(result) => result.await.map(|result_ref| (result, result_ref)),
+        Err(err) => Err(err),
+    };
+    Ok(match result {
+        Ok((result, result_ref)) => {
+            if result_ref.is_unresolvable() {
                 emit_unresolvable_issue(
                     error_mode,
-                    origin,
+                    &origin_path,
                     reference_type,
                     request,
                     resolve_options,
@@ -40,14 +68,48 @@ pub async fn handle_resolve_error(
                 .await?;
             }
 
-            handle_item_issues(result_ref.errors(), origin, source).await?;
+            // A file that no module type applies to has no module in the module graph, so
+            // no import trace leads to it. Keep the location of the import with it, so that
+            // it is reported there if it turns out to be needed as a module.
+            let result = if let Some(source) = source
+                && result_ref.primary.iter().any(|(_, item)| {
+                    matches!(item, ModuleResolveResultItem::Unknown { import: None, .. })
+                }) {
+                ModuleResolveResult {
+                    primary: result_ref
+                        .primary
+                        .iter()
+                        .map(|(key, item)| {
+                            (
+                                key.clone(),
+                                match item {
+                                    ModuleResolveResultItem::Unknown {
+                                        source: file,
+                                        import: None,
+                                    } => ModuleResolveResultItem::Unknown {
+                                        source: *file,
+                                        import: Some(source),
+                                    },
+                                    item => item.clone(),
+                                },
+                            )
+                        })
+                        .collect(),
+                    affecting_sources: result_ref.affecting_sources.clone(),
+                }
+                .cell()
+            } else {
+                result
+            };
+
+            handle_item_issues(result_ref.errors(), &origin_path, source).await?;
 
             result
         }
         Err(err) => {
             emit_resolve_error_issue(
                 error_mode,
-                origin,
+                &origin_path,
                 reference_type,
                 request,
                 resolve_options,
@@ -60,21 +122,30 @@ pub async fn handle_resolve_error(
     })
 }
 
+/// Like [`handle_resolve_result`], for a [`ResolveResult`]: reports an unresolvable or failed
+/// resolve as an issue according to `error_mode`, and turns a failure into an unresolvable result.
+///
+/// Takes a `Result` so that an error from resolving inline (see [`resolve`](super::resolve)) is
+/// reported the same way as one from reading a resolve task's result.
 pub async fn handle_resolve_source_error(
-    result: Vc<ResolveResult>,
+    result: Result<Vc<ResolveResult>>,
     reference_type: ReferenceType,
-    origin: Vc<Box<dyn ResolveOrigin>>,
+    origin_path: FileSystemPath,
     request: Vc<Request>,
     resolve_options: Vc<ResolveOptions>,
     error_mode: ResolveErrorMode,
     source: Option<IssueSource>,
 ) -> Result<Vc<ResolveResult>> {
-    Ok(match result.await {
-        Ok(result_ref) => {
-            if result_ref.is_unresolvable_ref() {
+    let result = match result {
+        Ok(result) => result.await.map(|result_ref| (result, result_ref)),
+        Err(err) => Err(err),
+    };
+    Ok(match result {
+        Ok((result, result_ref)) => {
+            if result_ref.is_unresolvable() {
                 emit_unresolvable_issue(
                     error_mode,
-                    origin,
+                    &origin_path,
                     reference_type,
                     request,
                     resolve_options,
@@ -83,14 +154,14 @@ pub async fn handle_resolve_source_error(
                 .await?;
             }
 
-            handle_item_issues(result_ref.errors(), origin, source).await?;
+            handle_item_issues(result_ref.errors(), &origin_path, source).await?;
 
             result
         }
         Err(err) => {
             emit_resolve_error_issue(
                 error_mode,
-                origin,
+                &origin_path,
                 reference_type,
                 request,
                 resolve_options,
@@ -105,12 +176,11 @@ pub async fn handle_resolve_source_error(
 
 async fn handle_item_issues(
     items: impl Iterator<Item = ResolvedVc<Box<dyn Issue>>>,
-    origin: Vc<Box<dyn ResolveOrigin>>,
+    origin_path: &FileSystemPath,
     source: Option<IssueSource>,
 ) -> Result<()> {
     let mut items = items.peekable();
     if items.peek().is_some() {
-        let file_path = origin.origin_path().owned().await?;
         for item in items {
             let trait_ref = item.into_trait_ref().await?;
             ResolvingIssueWithLocation {
@@ -118,7 +188,7 @@ async fn handle_item_issues(
                 severity: trait_ref.severity(),
                 stage: trait_ref.stage(),
                 documentation_link: trait_ref.documentation_link(),
-                file_path: file_path.clone(),
+                file_path: origin_path.clone(),
                 source,
             }
             .resolved_cell()
@@ -130,7 +200,7 @@ async fn handle_item_issues(
 
 async fn emit_resolve_error_issue(
     error_mode: ResolveErrorMode,
-    origin: Vc<Box<dyn ResolveOrigin>>,
+    origin_path: &FileSystemPath,
     reference_type: ReferenceType,
     request: Vc<Request>,
     resolve_options: Vc<ResolveOptions>,
@@ -147,12 +217,13 @@ async fn emit_resolve_error_issue(
     };
     ResolvingIssue {
         severity,
-        file_path: origin.origin_path().owned().await?,
+        file_path: origin_path.clone(),
         request_type: format!("{reference_type} request"),
         request: request.to_resolved().await?,
         resolve_options: resolve_options.to_resolved().await?,
         error_message: Some(format!("{}", PrettyPrintError(&err))),
         source,
+        hint: resolve_hint(&reference_type, request).await?,
     }
     .resolved_cell()
     .emit();
@@ -161,8 +232,7 @@ async fn emit_resolve_error_issue(
 
 async fn emit_unresolvable_issue(
     error_mode: ResolveErrorMode,
-
-    origin: Vc<Box<dyn ResolveOrigin>>,
+    origin_path: &FileSystemPath,
     reference_type: ReferenceType,
     request: Vc<Request>,
     resolve_options: Vc<ResolveOptions>,
@@ -178,16 +248,58 @@ async fn emit_unresolvable_issue(
     };
     ResolvingIssue {
         severity,
-        file_path: origin.origin_path().owned().await?,
+        file_path: origin_path.clone(),
         request_type: format!("{reference_type} request"),
         request: request.to_resolved().await?,
         resolve_options: resolve_options.to_resolved().await?,
         error_message: None,
         source,
+        hint: resolve_hint(&reference_type, request).await?,
     }
     .resolved_cell()
     .emit();
     Ok(())
+}
+
+/// Suggests a fix for a request that failed because part of it is only known at runtime. Only
+/// covers requests that accept a `turbopackIgnore` comment.
+async fn resolve_hint(
+    reference_type: &ReferenceType,
+    request: Vc<Request>,
+) -> Result<Option<RcStr>> {
+    let example = match reference_type {
+        ReferenceType::Url(UrlReferenceSubType::EcmaScriptNewUrl) => {
+            "new URL(/* turbopackIgnore: true */ url, import.meta.url)"
+        }
+        ReferenceType::EcmaScriptModules(
+            EcmaScriptModulesReferenceSubType::DynamicImport
+            | EcmaScriptModulesReferenceSubType::LazyDynamicImport,
+        ) => "import(/* turbopackIgnore: true */ path)",
+        ReferenceType::CommonJs(_) => "require(/* turbopackIgnore: true */ path)",
+        _ => return Ok(None),
+    };
+    let pattern = request.request_pattern().await?;
+    if !pattern.has_dynamic_parts() {
+        return Ok(None);
+    }
+    // The request failed as a whole, so none of its static alternatives resolved. They are
+    // usually values the analyzer couldn't rule out, e.g. `'undefined'` for an unset option.
+    let unresolved = match pattern.filter_static() {
+        Some(Pattern::Alternatives(list)) => list
+            .iter()
+            .map(|p| p.describe_as_string())
+            .collect::<Vec<_>>()
+            .join(", "),
+        Some(p) => p.describe_as_string(),
+        None => return Ok(None),
+    };
+    Ok(Some(
+        format!(
+            "Turbopack couldn't resolve {unresolved}, which this request may evaluate to. If the \
+             request is only known at runtime, opt out of bundling with `{example}`."
+        )
+        .into(),
+    ))
 }
 
 pub async fn resolve_error_severity(resolve_options: Vc<ResolveOptions>) -> Result<IssueSeverity> {

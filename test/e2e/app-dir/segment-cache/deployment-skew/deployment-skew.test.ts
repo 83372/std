@@ -1,5 +1,4 @@
 import type * as Playwright from 'playwright'
-import webdriver from 'next-webdriver'
 import { createRouterAct } from 'router-act'
 import { findPort, retry } from 'next-test-utils'
 import { isNextDeploy, isNextDev, isNextStart, nextTestSetup } from 'e2e-utils'
@@ -10,6 +9,16 @@ describe('segment cache (deployment skew)', () => {
     test('should not run during dev', () => {})
     return
   }
+
+  const { next } = nextTestSetup({
+    files: __dirname,
+    skipStart: true,
+    env: {
+      // rely on skew protection when deployed
+      NEXT_DEPLOYMENT_ID: isNextDeploy ? undefined : 'test-deployment-id',
+    },
+    disableAutoSkewProtection: true,
+  })
 
   // To debug these tests locally, first build the app:
   //   node build.mjs
@@ -27,45 +36,119 @@ describe('segment cache (deployment skew)', () => {
 
     describe('with BUILD_ID', () => {
       beforeAll(async () => {
-        build('BUILD_ID')
+        build('BUILD_ID', next.testDir)
         const proxyPort = (port = await findPort())
         const nextPort1 = await findPort()
         const nextPort2 = await findPort()
-        cleanup = await start(proxyPort, nextPort1, nextPort2, 'BUILD_ID')
+        cleanup = await start(
+          proxyPort,
+          nextPort1,
+          nextPort2,
+          'BUILD_ID',
+          next.testDir
+        )
       })
 
       afterAll(async () => {
         await cleanup()
       })
 
-      runTests('BUILD_ID', () => port)
+      runTests(next, 'BUILD_ID', () => port)
     })
 
     describe('with NEXT_DEPLOYMENT_ID', () => {
       beforeAll(async () => {
-        build('DEPLOYMENT_ID')
+        build('DEPLOYMENT_ID', next.testDir)
         const proxyPort = (port = await findPort())
         const nextPort1 = await findPort()
         const nextPort2 = await findPort()
-        cleanup = await start(proxyPort, nextPort1, nextPort2, 'DEPLOYMENT_ID')
+        cleanup = await start(
+          proxyPort,
+          nextPort1,
+          nextPort2,
+          'DEPLOYMENT_ID',
+          next.testDir
+        )
       })
 
       afterAll(async () => {
         await cleanup()
       })
 
-      runTests('DEPLOYMENT_ID', () => port)
+      runTests(next, 'DEPLOYMENT_ID', () => port)
+    })
+
+    describe('with a redirect target without NEXT_DEPLOYMENT_ID', () => {
+      beforeAll(async () => {
+        build('MIXED', next.testDir)
+        const proxyPort = (port = await findPort())
+        const nextPort1 = await findPort()
+        const nextPort2 = await findPort()
+        cleanup = await start(
+          proxyPort,
+          nextPort1,
+          nextPort2,
+          'MIXED',
+          next.testDir
+        )
+      })
+
+      afterAll(async () => {
+        await cleanup()
+      })
+
+      it(
+        'triggers MPA navigation when a server action redirects to it',
+        async () => {
+          // Deployment 1 uses a deployment ID and handles the action.
+          // Deployment 2 serves the redirect target and only has a build ID,
+          // like a zone without skew protection, so its RSC response has no
+          // x-nextjs-deployment-id header. The action response must not get
+          // deployment 1's ID either: the client then falls back to the
+          // foreign build ID in the payload and reloads the page.
+          const browser = await next.browser('/action-redirect', {
+            baseUrl: port,
+          })
+          await browser.waitForElementByCss('#action-page')
+          await browser.eval('window.__beforeActionRedirect = true')
+
+          let sawRedirectActionResponse = false
+          let actionResponseDeploymentId: string | undefined
+          browser.on('response', (response: Playwright.Response) => {
+            const request = response.request()
+            if (
+              request.method() === 'POST' &&
+              response.headers()['x-action-redirect']
+            ) {
+              sawRedirectActionResponse = true
+              actionResponseDeploymentId =
+                response.headers()['x-nextjs-deployment-id']
+            }
+          })
+
+          await browser.elementById('redirect-action-button').click()
+
+          await retry(async () => {
+            expect(sawRedirectActionResponse).toBe(true)
+          })
+          expect(actionResponseDeploymentId).toBeUndefined()
+
+          const buildId = await browser.waitForElementByCss('#build-id')
+          expect(await buildId.text()).toBe('Build ID: 2')
+          // A full page load clears the marker. Applying the foreign payload
+          // client-side would keep it.
+          expect(await browser.eval('window.__beforeActionRedirect')).toBe(
+            undefined
+          )
+        },
+        60 * 1000
+      )
     })
   }
 
   describe('header with deployment id', () => {
-    const { next } = nextTestSetup({
-      files: __dirname,
-      env: {
-        // rely on skew protection when deployed
-        NEXT_DEPLOYMENT_ID: isNextDeploy ? undefined : 'test-deployment-id',
-      },
-      disableAutoSkewProtection: true,
+    beforeAll(async () => {
+      await next.start()
     })
 
     // Deployment skew is hard to properly e2e deploy test, so this just checks for the header.
@@ -81,10 +164,39 @@ describe('segment cache (deployment skew)', () => {
         expect(res.headers.get('x-nextjs-deployment-id')).toBeTruthy()
       }
     })
+
+    it('header is set on Server Action responses', async () => {
+      const browser = await next.browser('/action-refresh')
+      const actionResponses: Array<{
+        status: number
+        deploymentId: string | undefined
+      }> = []
+      browser.on('response', (response: Playwright.Response) => {
+        const request = response.request()
+        if (request.method() === 'POST' && request.headers()['next-action']) {
+          actionResponses.push({
+            status: response.status(),
+            deploymentId: response.headers()['x-nextjs-deployment-id'],
+          })
+        }
+      })
+
+      await browser.elementById('refresh-action-button').click()
+
+      await retry(async () => {
+        expect(actionResponses).toHaveLength(1)
+      })
+      expect(actionResponses[0].status).toBe(200)
+      expect(actionResponses[0].deploymentId).toBeTruthy()
+    })
   })
 })
 
-function runTests(mode: 'BUILD_ID' | 'DEPLOYMENT_ID', getPort: () => number) {
+function runTests(
+  next: ReturnType<typeof nextTestSetup>['next'],
+  mode: 'BUILD_ID' | 'DEPLOYMENT_ID',
+  getPort: () => number
+) {
   it(
     'does not crash when prefetching a dynamic, non-PPR page ' +
       'on a different deployment',
@@ -93,7 +205,8 @@ function runTests(mode: 'BUILD_ID' | 'DEPLOYMENT_ID', getPort: () => number) {
       // from a different deployment, when PPR is disabled. Once PPR is the
       // default, it's OK to rewrite this to use the latest APIs.
       let act
-      const browser = await webdriver(getPort(), '/', {
+      const browser = await next.browser('/', {
+        baseUrl: getPort(),
         beforePageLoad(p: Playwright.Page) {
           act = createRouterAct(p)
         },
@@ -125,7 +238,8 @@ function runTests(mode: 'BUILD_ID' | 'DEPLOYMENT_ID', getPort: () => number) {
     async () => {
       // Same as the previous test, but for a static page
       let act
-      const browser = await webdriver(getPort(), '/', {
+      const browser = await next.browser('/', {
+        baseUrl: getPort(),
         beforePageLoad(p: Playwright.Page) {
           act = createRouterAct(p)
         },
@@ -159,7 +273,7 @@ function runTests(mode: 'BUILD_ID' | 'DEPLOYMENT_ID', getPort: () => number) {
       // target is served by a different deployment (different build ID), the
       // client falls back to an MPA navigation instead of attempting to apply
       // the foreign RSC payload.
-      const browser = await webdriver(getPort(), '/')
+      const browser = await next.browser('/', { baseUrl: getPort() })
       await browser.eval('window.next.router.push("/action-redirect")')
       await browser.waitForElementByCss('#action-page')
       let sawActionRequest = false
@@ -189,10 +303,12 @@ function runTests(mode: 'BUILD_ID' | 'DEPLOYMENT_ID', getPort: () => number) {
       expect(await heading.text()).toBe('Action Redirect Page')
 
       // Click the button that triggers the server action redirect.
-      // In deployment ID mode, the proxy injects a foreign
-      // x-nextjs-deployment-id header to simulate skew. In build ID mode,
-      // the response omits that header so the client falls back to the
-      // build ID carried in the action Flight payload.
+      // In deployment ID mode, the action response carries the
+      // x-nextjs-deployment-id header of the pre-fetched redirect target,
+      // which is served by deployment 2. It must not be overwritten by the ID
+      // of deployment 1, which handled the action. In build ID mode, the
+      // response omits that header so the client falls back to the build ID
+      // carried in the action Flight payload.
       const button = await browser.elementById('redirect-action-button')
       await button.click()
 
@@ -205,7 +321,7 @@ function runTests(mode: 'BUILD_ID' | 'DEPLOYMENT_ID', getPort: () => number) {
       })
 
       if (mode === 'DEPLOYMENT_ID') {
-        expect(actionResponseDeploymentId).toBe('foreign-deployment')
+        expect(actionResponseDeploymentId).toBe('2')
       } else {
         expect(actionResponseDeploymentId).toBeUndefined()
       }
@@ -218,6 +334,76 @@ function runTests(mode: 'BUILD_ID' | 'DEPLOYMENT_ID', getPort: () => number) {
       // the proxy to deployment 2.
       const buildId = await browser.waitForElementByCss('#build-id')
       expect(await buildId.text()).toBe('Build ID: 2')
+    },
+    60 * 1000
+  )
+
+  it(
+    'triggers MPA navigation when a server action is handled by a different deployment',
+    async () => {
+      // Simulates a stale tab whose deployment is no longer reachable: the
+      // page is loaded from deployment 1, then every following request
+      // (including the server action) is answered by deployment 2. The client
+      // must detect the mismatch and reload the page instead of applying the
+      // foreign RSC payload, which can reference client modules that don't
+      // exist in the stale tab's bundle.
+      const browser = await next.browser('/action-refresh', {
+        baseUrl: getPort(),
+      })
+      expect(
+        await browser.elementByCss('#action-refresh-build-id').text()
+      ).toBe('Build ID: 1')
+
+      // Detects whether the page was reloaded.
+      await browser.eval('window.__STALE_TAB_MARKER = true')
+
+      let actionRequestCount = 0
+      let actionResponse:
+        | { status: number; deploymentId: string | undefined }
+        | undefined
+      browser.on('request', (request: Playwright.Request) => {
+        if (request.method() === 'POST' && request.headers()['next-action']) {
+          actionRequestCount++
+        }
+      })
+      browser.on('response', (response: Playwright.Response) => {
+        const request = response.request()
+        if (request.method() === 'POST' && request.headers()['next-action']) {
+          actionResponse = {
+            status: response.status(),
+            deploymentId: response.headers()['x-nextjs-deployment-id'],
+          }
+        }
+      })
+
+      // The browser context is shared between tests, so make sure the cookie
+      // doesn't leak into them.
+      try {
+        await browser.eval(`document.cookie = 'deployment=2; path=/'`)
+        await browser.elementById('refresh-action-button').click()
+
+        await retry(async () => {
+          expect(actionResponse).toBeDefined()
+        })
+        expect(actionResponse.status).toBe(200)
+        if (mode === 'DEPLOYMENT_ID') {
+          // With a deployment ID, the build ID is omitted from the Flight
+          // payload, so the header is the only way to detect the mismatch.
+          expect(actionResponse.deploymentId).toBe('2')
+        }
+
+        await retry(async () => {
+          expect(
+            await browser.elementByCss('#action-refresh-build-id').text()
+          ).toBe('Build ID: 2')
+          expect(
+            await browser.eval('window.__STALE_TAB_MARKER')
+          ).toBeUndefined()
+        })
+        expect(actionRequestCount).toBe(1)
+      } finally {
+        await browser.deleteCookies()
+      }
     },
     60 * 1000
   )

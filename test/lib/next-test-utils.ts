@@ -8,6 +8,7 @@ import {
 } from 'fs'
 import { inspect, promisify } from 'util'
 import http from 'http'
+import https from 'https'
 import path from 'path'
 
 import type cheerio from 'cheerio'
@@ -15,7 +16,6 @@ import spawn from 'cross-spawn'
 import { writeFile } from 'fs-extra'
 import getPort from 'get-port'
 import { getRandomPort } from 'get-port-please'
-import fetch from 'node-fetch'
 import { nanoid } from 'nanoid'
 import qs from 'querystring'
 import treeKill from 'tree-kill'
@@ -25,9 +25,8 @@ import server from 'next/dist/server/next'
 import _pkg from 'next/package.json'
 
 import type { SpawnOptions, ChildProcess } from 'child_process'
-import type { RequestInit, Response } from 'node-fetch'
 import type { NextServer } from 'next/dist/server/next'
-import { Playwright } from 'next-webdriver'
+import type { Playwright } from './browsers/playwright'
 import { recursiveReadDir } from 'next/dist/lib/recursive-readdir'
 
 import { shouldUseTurbopack } from './turbo'
@@ -39,8 +38,12 @@ import escapeRegex from 'escape-string-regexp'
 import './add-redbox-matchers'
 import { NextInstance } from 'e2e-utils'
 import { ClientReferenceManifest } from 'next/dist/build/webpack/plugins/flight-manifest-plugin'
+import { RequiredServerFilesManifest } from 'next/dist/build'
 
 export { shouldUseTurbopack }
+
+// The runtime counterpart of the `// @gate` pragma. See test/lib/gate/README.md.
+export { gate } from './gate/runtime'
 
 export const nextServer = server
 export const pkg = _pkg
@@ -143,11 +146,16 @@ export function getFullUrl(
 
   if (typeof appPortOrUrl === 'string' && url) {
     const parsedUrl = new URL(fullUrl)
-    const parsedPathQuery = new URL(url, fullUrl)
 
-    parsedUrl.hash = parsedPathQuery.hash
-    parsedUrl.search = parsedPathQuery.search
-    parsedUrl.pathname = parsedPathQuery.pathname
+    // Handle '//' as a special case since it's not a valid relative URL for URL constructor
+    if (url === '//') {
+      parsedUrl.pathname = '//'
+    } else {
+      const parsedPathQuery = new URL(url, fullUrl)
+      parsedUrl.hash = parsedPathQuery.hash
+      parsedUrl.search = parsedPathQuery.search
+      parsedUrl.pathname = parsedPathQuery.pathname
+    }
 
     if (hostname && parsedUrl.hostname === 'localhost') {
       parsedUrl.hostname = hostname
@@ -199,6 +207,79 @@ export function fetchViaHTTP(
 ): Promise<Response> {
   const url = query ? withQuery(pathname, query) : pathname
   return fetch(getFullUrl(appPort, url), opts)
+}
+
+/**
+ * Sends a request without any URL parsing or normalization and with full
+ * control over the Host header. Global fetch cannot be used for this: its
+ * WHATWG URL parser normalizes backslashes, dot-segments, and repeated
+ * slashes, and it derives the Host header from the URL authority. The
+ * response is returned verbatim, including a raw relative Location header.
+ */
+export function fetchViaRawHttp(
+  appPortOrUrl: string | number,
+  rawPath: string,
+  opts?: {
+    method?: string
+    headers?: Record<string, string | string[]>
+    /** Accepted for drop-in compatibility; raw requests never follow redirects. */
+    redirect?: 'manual'
+    /** Passed to the TLS connection for https URLs (e.g. self-signed servers). */
+    rejectUnauthorized?: boolean
+  }
+): Promise<Response> {
+  const baseUrl =
+    typeof appPortOrUrl === 'string' && appPortOrUrl.startsWith('http')
+      ? new URL(appPortOrUrl)
+      : null
+  return new Promise((resolve, reject) => {
+    const req = (baseUrl?.protocol === 'https:' ? https : http).request(
+      {
+        hostname: baseUrl ? baseUrl.hostname : '127.0.0.1',
+        port: baseUrl ? baseUrl.port : appPortOrUrl,
+        path: rawPath,
+        method: opts?.method ?? 'GET',
+        headers: opts?.headers,
+        // Disable Node's keep-alive globalAgent so raw test requests never
+        // reuse an idle socket right as the server's 5s keepAliveTimeout closes it.
+        agent: false,
+        rejectUnauthorized: opts?.rejectUnauthorized,
+      },
+      (res) => {
+        const chunks: Buffer[] = []
+        res.on('data', (chunk) => chunks.push(chunk))
+        res.on('end', () => {
+          const status = res.statusCode ?? 200
+          const headers = new Headers()
+          for (const [key, value] of Object.entries(res.headers)) {
+            for (const item of Array.isArray(value) ? value : [value]) {
+              if (item !== undefined) {
+                headers.append(key, item)
+              }
+            }
+          }
+          const body = Buffer.concat(chunks)
+          resolve(
+            new Response(status === 204 || status === 304 ? null : body, {
+              status,
+              statusText: res.statusMessage,
+              headers,
+            })
+          )
+        })
+      }
+    )
+    req.on('error', reject)
+    req.end()
+  })
+}
+
+export function renderViaRawHTTP(
+  appPortOrUrl: string | number,
+  rawPath: string,
+  opts?: Parameters<typeof fetchViaRawHttp>[2]
+) {
+  return fetchViaRawHttp(appPortOrUrl, rawPath, opts).then((res) => res.text())
 }
 
 export function expectVaryHeaderToContain(
@@ -456,6 +537,8 @@ export function runNextCommandDev(
         start: /✓ ready/i,
       }
 
+      // TODO(as-any): pre-existing cast, not yet reviewed
+      // eslint-disable-next-line @next/internal/no-as-any
       const strippedMessage = stripAnsi(message) as any
 
       if (
@@ -588,7 +671,14 @@ export function buildTS(
   return new Promise((resolve, reject) => {
     const instance = spawn(
       'node',
-      ['--no-deprecation', require.resolve('typescript/lib/tsc'), ...args],
+      [
+        '--no-deprecation',
+        path.join(
+          path.dirname(require.resolve('typescript7/package.json')),
+          'lib/tsc.js'
+        ),
+        ...args,
+      ],
       { cwd, env }
     )
     let output = ''
@@ -851,21 +941,22 @@ export async function retry<T>(
   interval: number = 500,
   description: string = fn.name
 ): Promise<T> {
-  if (duration % interval !== 0) {
-    throw new Error(
-      `invalid duration ${duration} and interval ${interval} mix, duration must be evenly divisible by interval`
-    )
+  if (duration < 0) {
+    throw new Error('Duration cannot be less than 0.')
   }
 
-  for (let i = duration; i >= 0; i -= interval) {
+  const started = performance.now()
+
+  while (true) {
     try {
       return await fn()
     } catch (err) {
-      if (i === 0) {
+      const waited = performance.now() - started
+      if (waited + interval > duration) {
         console.error(
           `Failed to retry${
             description ? ` ${description}` : ''
-          } within ${duration}ms`
+          } within ${duration}ms (waited ${Math.round(waited)}ms)`
         )
         throw err
       }
@@ -875,14 +966,15 @@ export async function retry<T>(
       await waitFor(interval)
     }
   }
-
-  throw new Error('Duration cannot be less than 0.')
 }
 
-export async function waitForRedbox(browser: Playwright) {
+export async function waitForRedbox(
+  browser: Playwright,
+  { waitInMs = 5000 } = {}
+) {
   const redbox = browser.locateRedbox()
   try {
-    await redbox.waitFor({ timeout: 5000 })
+    await redbox.waitFor({ timeout: waitInMs })
   } catch (errorCause) {
     const error = new Error('Expected Redbox but found no visible one.')
     Error.captureStackTrace(error, waitForRedbox)
@@ -1152,8 +1244,15 @@ export async function getRedboxTotalErrorCount(
   return parseInt(text || '-1')
 }
 
-export function getRedboxSource(browser: Playwright): Promise<string | null> {
-  return browser.eval(() => {
+// Editor controls are not part of the source code captured by error snapshots.
+function normalizeRedboxSource(source: string | null): string | null {
+  return source?.replace(/\nOpen in Editor(?=\n|$)/g, '') ?? null
+}
+
+export async function getRedboxSource(
+  browser: Playwright
+): Promise<string | null> {
+  const source = await browser.eval(() => {
     const portal = [].slice
       .call(document.querySelectorAll('nextjs-portal'))
       .find((p) =>
@@ -1167,6 +1266,7 @@ export function getRedboxSource(browser: Playwright): Promise<string | null> {
         ?.innerText ?? null
     )
   })
+  return normalizeRedboxSource(source)
 }
 
 export function getRedboxTitle(browser: Playwright): Promise<string | null> {
@@ -1177,7 +1277,7 @@ export function getRedboxTitle(browser: Playwright): Promise<string | null> {
     const root = portal.shadowRoot
     return (
       root.querySelector(
-        '[data-nextjs-dialog-header] .nextjs__container_errors__error_title'
+        '[data-nextjs-dialog-header] [data-nextjs-error-label-group]'
       )?.innerText ?? null
     )
   })
@@ -1220,22 +1320,6 @@ export function getRedboxDescription(
     const root = portal.shadowRoot
     return (
       root.querySelector('#nextjs__container_errors_desc')?.innerText ?? null
-    )
-  })
-}
-
-export function getRedboxErrorCode(
-  browser: Playwright
-): Promise<string | null> {
-  return browser.eval(() => {
-    const portal = [].slice
-      .call(document.querySelectorAll('nextjs-portal'))
-      .find((p) => p.shadowRoot.querySelector('[data-nextjs-dialog-header]'))
-    const root = portal.shadowRoot
-    return (
-      root
-        .querySelector('[data-nextjs-error-code]')
-        ?.getAttribute('data-nextjs-error-code') ?? null
     )
   })
 }
@@ -1536,13 +1620,12 @@ const nextjsClientComponentNames = [
   'HTTPAccessFallbackBoundary',
   'HTTPAccessFallbackErrorBoundary',
   'InnerLayoutRouter',
-  'InnerScrollAndFocusHandlerOld',
-  'InnerScrollHandlerNew',
+  'InnerScrollHandler',
   'RedirectBoundary',
   'RedirectErrorBoundary',
   'RenderFromTemplateContext',
   'Root',
-  'ScrollAndMaybeFocusHandler',
+  'ScrollHandler',
   'SegmentViewNode',
   'SegmentTrieNode',
   // These are added due to user actions e.g. loading.js -> LoadingBoundary
@@ -1614,7 +1697,7 @@ export interface RedboxCauseEntry {
 export async function getRedboxCause(
   browser: Playwright
 ): Promise<RedboxCauseEntry[] | null> {
-  return browser.eval(() => {
+  const entries = await browser.eval(() => {
     const portal = [].slice
       .call(document.querySelectorAll('nextjs-portal'))
       .find((p) => p.shadowRoot.querySelector('[data-nextjs-dialog-header]'))
@@ -1648,12 +1731,18 @@ export async function getRedboxCause(
     }
     return causes
   })
+  return (
+    entries?.map((entry) => ({
+      ...entry,
+      source: normalizeRedboxSource(entry.source),
+    })) ?? null
+  )
 }
 
 export async function getRedboxAggregateErrors(
   browser: Playwright
 ): Promise<RedboxCauseEntry[] | null> {
-  return browser.eval(() => {
+  const entries = await browser.eval(() => {
     const portal = [].slice
       .call(document.querySelectorAll('nextjs-portal'))
       .find((p) => p.shadowRoot.querySelector('[data-nextjs-dialog-header]'))
@@ -1691,6 +1780,12 @@ export async function getRedboxAggregateErrors(
     }
     return entries
   })
+  return (
+    entries?.map((entry) => ({
+      ...entry,
+      source: normalizeRedboxSource(entry.source),
+    })) ?? null
+  )
 }
 
 export async function getRedboxCallStack(
@@ -2071,6 +2166,8 @@ export function normalizeManifest<T>(
 export function getDistDir(): '.next' | '.next/dev' {
   // global.isNextDev is set in e2e/development/production tests.
   // NEXT_TEST_MODE is set in CI or local test-* commands.
+  // TODO(as-any): pre-existing cast, not yet reviewed
+  // eslint-disable-next-line @next/internal/no-as-any
   return (global as any).isNextDev || process.env.NEXT_TEST_MODE === 'dev'
     ? '.next/dev'
     : '.next'
@@ -2091,6 +2188,8 @@ export function getClientReferenceManifest(
   const modulePath = require.resolve(manifestPath)
 
   // Clear global
+  // TODO(as-any): pre-existing cast, not yet reviewed
+  // eslint-disable-next-line @next/internal/no-as-any
   delete (globalThis as any).__RSC_MANIFEST
 
   // Need to use jest.isolateModules because Jest messes with require.cache and `delete
@@ -2100,6 +2199,8 @@ export function getClientReferenceManifest(
     require(modulePath)
   })
 
+  // TODO(as-any): pre-existing cast, not yet reviewed
+  // eslint-disable-next-line @next/internal/no-as-any
   const manifest = (globalThis as any).__RSC_MANIFEST[
     route
   ] as ClientReferenceManifest
@@ -2118,8 +2219,32 @@ export const getCacheHeader = (curRes: Response) =>
   // favor generic header
   curRes.headers.get('x-nextjs-cache') || curRes.headers.get('x-vercel-cache')
 
+/**
+ * Asserts that the cache-control header consists of exactly these directives,
+ * in any order.
+ *
+ * @param header The cache-control header to check.
+ * @param directives The directives to expect.
+ */
+export const expectDirectives = (
+  header: string | null,
+  directives: Array<string | RegExp>
+) => {
+  const split = (header ?? '').split(',').map((directive) => directive.trim())
+  expect(split).toEqual(
+    expect.arrayContaining(
+      directives.map((directive) =>
+        directive instanceof RegExp
+          ? expect.stringMatching(directive)
+          : directive
+      )
+    )
+  )
+  expect(split).toHaveLength(directives.length)
+}
+
 export function getDeploymentId(appDir: string, isDev: boolean) {
-  let requiredServerFiles
+  let requiredServerFiles: RequiredServerFilesManifest | undefined
   if (!isDev) {
     // File isn't written in dev, but it might still exist because it was created by a prior
     // production build.
@@ -2137,7 +2262,7 @@ export function getDeploymentId(appDir: string, isDev: boolean) {
     requiredServerFiles?.config?.deploymentId
 
   const assetToken: string | undefined = requiredServerFiles?.config
-    ?.experimental?.supportsImmutableAssets
+    ?.supportsImmutableAssets
     ? undefined
     : deploymentId
 

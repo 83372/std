@@ -10,6 +10,46 @@
                 ),
             ),
         ),
+        base_effects: [
+            FreeVar {
+                var: "module",
+                ast_path: [
+                    Program(
+                        Script,
+                    ),
+                    Script(
+                        Body(
+                            3,
+                        ),
+                    ),
+                    Stmt(
+                        Expr,
+                    ),
+                    ExprStmt(
+                        Expr,
+                    ),
+                    Expr(
+                        Assign,
+                    ),
+                    AssignExpr(
+                        Left,
+                    ),
+                    AssignTarget(
+                        Simple,
+                    ),
+                    SimpleAssignTarget(
+                        Member,
+                    ),
+                    MemberExpr(
+                        Obj,
+                    ),
+                    Expr(
+                        Ident,
+                    ),
+                ],
+                span: 1622..1628,
+            },
+        ],
         ast_path: [
             Program(
                 Script,
@@ -39,44 +79,7 @@
             ),
         ],
         span: 1622..1636,
-    },
-    FreeVar {
-        var: "module",
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    3,
-                ),
-            ),
-            Stmt(
-                Expr,
-            ),
-            ExprStmt(
-                Expr,
-            ),
-            Expr(
-                Assign,
-            ),
-            AssignExpr(
-                Left,
-            ),
-            AssignTarget(
-                Simple,
-            ),
-            SimpleAssignTarget(
-                Member,
-            ),
-            MemberExpr(
-                Obj,
-            ),
-            Expr(
-                Ident,
-            ),
-        ],
-        span: 1622..1628,
+        usage: Escapes,
     },
     FreeVar {
         var: "md5",
@@ -119,6 +122,7 @@
             reason: "unsupported expression",
             has_side_effects: true,
         },
+        base_effects: [],
         ast_path: [
             Program(
                 Script,
@@ -140,7 +144,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     0,
                 ),
@@ -165,6 +169,7 @@
             ),
         ],
         span: 138..149,
+        usage: Escapes,
     },
     Member {
         obj: Variable(
@@ -184,14 +189,13 @@
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                14.0,
-                            ),
+                            14.0,
                         ),
                     ),
                 ),
             ],
         ),
+        base_effects: [],
         ast_path: [
             Program(
                 Script,
@@ -213,7 +217,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     1,
                 ),
@@ -238,6 +242,7 @@
             ),
         ],
         span: 173..206,
+        usage: Escapes,
     },
     Member {
         obj: Variable(
@@ -253,6 +258,7 @@
                 ),
             ),
         ),
+        base_effects: [],
         ast_path: [
             Program(
                 Script,
@@ -274,7 +280,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     11,
                 ),
@@ -296,88 +302,7 @@
             ),
         ],
         span: 380..388,
-    },
-    Member {
-        obj: Variable(
-            (
-                "x",
-                #3,
-            ),
-        ),
-        prop: Variable(
-            (
-                "i",
-                #3,
-            ),
-        ),
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    0,
-                ),
-            ),
-            Stmt(
-                Decl,
-            ),
-            Decl(
-                Fn,
-            ),
-            FnDecl(
-                Function,
-            ),
-            Function(
-                Body,
-            ),
-            BlockStmt(
-                Stmts(
-                    11,
-                ),
-            ),
-            Stmt(
-                For,
-            ),
-            ForStmt(
-                Body,
-            ),
-            Stmt(
-                Block,
-            ),
-            BlockStmt(
-                Stmts(
-                    4,
-                ),
-            ),
-            Stmt(
-                Expr,
-            ),
-            ExprStmt(
-                Expr,
-            ),
-            Expr(
-                Assign,
-            ),
-            AssignExpr(
-                Right,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    4,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Member,
-            ),
-        ],
-        span: 484..488,
+        usage: Escapes,
     },
     Call {
         func: Variable(
@@ -394,6 +319,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -402,6 +328,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -410,6 +337,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -418,6 +346,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Member(
@@ -435,24 +364,112 @@
                         ),
                     ),
                 ),
+                [
+                    Member {
+                        obj: Variable(
+                            (
+                                "x",
+                                #3,
+                            ),
+                        ),
+                        prop: Variable(
+                            (
+                                "i",
+                                #3,
+                            ),
+                        ),
+                        base_effects: [],
+                        ast_path: [
+                            Program(
+                                Script,
+                            ),
+                            Script(
+                                Body(
+                                    0,
+                                ),
+                            ),
+                            Stmt(
+                                Decl,
+                            ),
+                            Decl(
+                                Fn,
+                            ),
+                            FnDecl(
+                                Function,
+                            ),
+                            Function(
+                                Body,
+                            ),
+                            FunctionBody(
+                                Stmts(
+                                    11,
+                                ),
+                            ),
+                            Stmt(
+                                For,
+                            ),
+                            ForStmt(
+                                Body,
+                            ),
+                            Stmt(
+                                Block,
+                            ),
+                            BlockStmt(
+                                Stmts(
+                                    4,
+                                ),
+                            ),
+                            Stmt(
+                                Expr,
+                            ),
+                            ExprStmt(
+                                Expr,
+                            ),
+                            Expr(
+                                Assign,
+                            ),
+                            AssignExpr(
+                                Right,
+                            ),
+                            Expr(
+                                Call,
+                            ),
+                            CallExpr(
+                                Args(
+                                    4,
+                                ),
+                            ),
+                            ExprOrSpread(
+                                Expr,
+                            ),
+                            Expr(
+                                Member,
+                            ),
+                        ],
+                        span: 484..488,
+                        usage: Escapes,
+                    },
+                ],
             ),
             Value(
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                7.0,
-                            ),
+                            7.0,
                         ),
                     ),
                 ),
+                [],
             ),
             Value(
-                Unknown {
-                    original_value: None,
-                    reason: "unsupported expression",
-                    has_side_effects: true,
-                },
+                Constant(
+                    Num(
+                        ConstantNumber(
+                            -680876936.0,
+                        ),
+                    ),
+                ),
+                [],
             ),
         ],
         ast_path: [
@@ -476,7 +493,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     11,
                 ),
@@ -515,102 +532,6 @@
         in_try: false,
         new: false,
     },
-    Member {
-        obj: Variable(
-            (
-                "x",
-                #3,
-            ),
-        ),
-        prop: Add(
-            3,
-            [
-                Variable(
-                    (
-                        "i",
-                        #3,
-                    ),
-                ),
-                Constant(
-                    Num(
-                        ConstantNumber(
-                            TotalOrderF64(
-                                1.0,
-                            ),
-                        ),
-                    ),
-                ),
-            ],
-        ),
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    0,
-                ),
-            ),
-            Stmt(
-                Decl,
-            ),
-            Decl(
-                Fn,
-            ),
-            FnDecl(
-                Function,
-            ),
-            Function(
-                Body,
-            ),
-            BlockStmt(
-                Stmts(
-                    11,
-                ),
-            ),
-            Stmt(
-                For,
-            ),
-            ForStmt(
-                Body,
-            ),
-            Stmt(
-                Block,
-            ),
-            BlockStmt(
-                Stmts(
-                    5,
-                ),
-            ),
-            Stmt(
-                Expr,
-            ),
-            ExprStmt(
-                Expr,
-            ),
-            Expr(
-                Assign,
-            ),
-            AssignExpr(
-                Right,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    4,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Member,
-            ),
-        ],
-        span: 532..540,
-    },
     Call {
         func: Variable(
             (
@@ -626,6 +547,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -634,6 +556,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -642,6 +565,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -650,6 +574,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Member(
@@ -672,33 +597,131 @@
                             Constant(
                                 Num(
                                     ConstantNumber(
-                                        TotalOrderF64(
-                                            1.0,
-                                        ),
+                                        1.0,
                                     ),
                                 ),
                             ),
                         ],
                     ),
                 ),
+                [
+                    Member {
+                        obj: Variable(
+                            (
+                                "x",
+                                #3,
+                            ),
+                        ),
+                        prop: Add(
+                            3,
+                            [
+                                Variable(
+                                    (
+                                        "i",
+                                        #3,
+                                    ),
+                                ),
+                                Constant(
+                                    Num(
+                                        ConstantNumber(
+                                            1.0,
+                                        ),
+                                    ),
+                                ),
+                            ],
+                        ),
+                        base_effects: [],
+                        ast_path: [
+                            Program(
+                                Script,
+                            ),
+                            Script(
+                                Body(
+                                    0,
+                                ),
+                            ),
+                            Stmt(
+                                Decl,
+                            ),
+                            Decl(
+                                Fn,
+                            ),
+                            FnDecl(
+                                Function,
+                            ),
+                            Function(
+                                Body,
+                            ),
+                            FunctionBody(
+                                Stmts(
+                                    11,
+                                ),
+                            ),
+                            Stmt(
+                                For,
+                            ),
+                            ForStmt(
+                                Body,
+                            ),
+                            Stmt(
+                                Block,
+                            ),
+                            BlockStmt(
+                                Stmts(
+                                    5,
+                                ),
+                            ),
+                            Stmt(
+                                Expr,
+                            ),
+                            ExprStmt(
+                                Expr,
+                            ),
+                            Expr(
+                                Assign,
+                            ),
+                            AssignExpr(
+                                Right,
+                            ),
+                            Expr(
+                                Call,
+                            ),
+                            CallExpr(
+                                Args(
+                                    4,
+                                ),
+                            ),
+                            ExprOrSpread(
+                                Expr,
+                            ),
+                            Expr(
+                                Member,
+                            ),
+                        ],
+                        span: 532..540,
+                        usage: Escapes,
+                    },
+                ],
             ),
             Value(
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                12.0,
-                            ),
+                            12.0,
                         ),
                     ),
                 ),
+                [],
             ),
             Value(
-                Unknown {
-                    original_value: None,
-                    reason: "unsupported expression",
-                    has_side_effects: true,
-                },
+                Constant(
+                    Num(
+                        ConstantNumber(
+                            -389564586.0,
+                        ),
+                    ),
+                ),
+                [],
             ),
         ],
         ast_path: [
@@ -722,7 +745,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     11,
                 ),
@@ -761,102 +784,6 @@
         in_try: false,
         new: false,
     },
-    Member {
-        obj: Variable(
-            (
-                "x",
-                #3,
-            ),
-        ),
-        prop: Add(
-            3,
-            [
-                Variable(
-                    (
-                        "i",
-                        #3,
-                    ),
-                ),
-                Constant(
-                    Num(
-                        ConstantNumber(
-                            TotalOrderF64(
-                                2.0,
-                            ),
-                        ),
-                    ),
-                ),
-            ],
-        ),
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    0,
-                ),
-            ),
-            Stmt(
-                Decl,
-            ),
-            Decl(
-                Fn,
-            ),
-            FnDecl(
-                Function,
-            ),
-            Function(
-                Body,
-            ),
-            BlockStmt(
-                Stmts(
-                    11,
-                ),
-            ),
-            Stmt(
-                For,
-            ),
-            ForStmt(
-                Body,
-            ),
-            Stmt(
-                Block,
-            ),
-            BlockStmt(
-                Stmts(
-                    6,
-                ),
-            ),
-            Stmt(
-                Expr,
-            ),
-            ExprStmt(
-                Expr,
-            ),
-            Expr(
-                Assign,
-            ),
-            AssignExpr(
-                Right,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    4,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Member,
-            ),
-        ],
-        span: 585..593,
-    },
     Call {
         func: Variable(
             (
@@ -872,6 +799,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -880,6 +808,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -888,6 +817,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -896,6 +826,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Member(
@@ -918,37 +849,131 @@
                             Constant(
                                 Num(
                                     ConstantNumber(
-                                        TotalOrderF64(
-                                            2.0,
-                                        ),
+                                        2.0,
                                     ),
                                 ),
                             ),
                         ],
                     ),
                 ),
+                [
+                    Member {
+                        obj: Variable(
+                            (
+                                "x",
+                                #3,
+                            ),
+                        ),
+                        prop: Add(
+                            3,
+                            [
+                                Variable(
+                                    (
+                                        "i",
+                                        #3,
+                                    ),
+                                ),
+                                Constant(
+                                    Num(
+                                        ConstantNumber(
+                                            2.0,
+                                        ),
+                                    ),
+                                ),
+                            ],
+                        ),
+                        base_effects: [],
+                        ast_path: [
+                            Program(
+                                Script,
+                            ),
+                            Script(
+                                Body(
+                                    0,
+                                ),
+                            ),
+                            Stmt(
+                                Decl,
+                            ),
+                            Decl(
+                                Fn,
+                            ),
+                            FnDecl(
+                                Function,
+                            ),
+                            Function(
+                                Body,
+                            ),
+                            FunctionBody(
+                                Stmts(
+                                    11,
+                                ),
+                            ),
+                            Stmt(
+                                For,
+                            ),
+                            ForStmt(
+                                Body,
+                            ),
+                            Stmt(
+                                Block,
+                            ),
+                            BlockStmt(
+                                Stmts(
+                                    6,
+                                ),
+                            ),
+                            Stmt(
+                                Expr,
+                            ),
+                            ExprStmt(
+                                Expr,
+                            ),
+                            Expr(
+                                Assign,
+                            ),
+                            AssignExpr(
+                                Right,
+                            ),
+                            Expr(
+                                Call,
+                            ),
+                            CallExpr(
+                                Args(
+                                    4,
+                                ),
+                            ),
+                            ExprOrSpread(
+                                Expr,
+                            ),
+                            Expr(
+                                Member,
+                            ),
+                        ],
+                        span: 585..593,
+                        usage: Escapes,
+                    },
+                ],
             ),
             Value(
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                17.0,
-                            ),
+                            17.0,
                         ),
                     ),
                 ),
+                [],
             ),
             Value(
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                606105819.0,
-                            ),
+                            606105819.0,
                         ),
                     ),
                 ),
+                [],
             ),
         ],
         ast_path: [
@@ -972,7 +997,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     11,
                 ),
@@ -1011,102 +1036,6 @@
         in_try: false,
         new: false,
     },
-    Member {
-        obj: Variable(
-            (
-                "x",
-                #3,
-            ),
-        ),
-        prop: Add(
-            3,
-            [
-                Variable(
-                    (
-                        "i",
-                        #3,
-                    ),
-                ),
-                Constant(
-                    Num(
-                        ConstantNumber(
-                            TotalOrderF64(
-                                3.0,
-                            ),
-                        ),
-                    ),
-                ),
-            ],
-        ),
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    0,
-                ),
-            ),
-            Stmt(
-                Decl,
-            ),
-            Decl(
-                Fn,
-            ),
-            FnDecl(
-                Function,
-            ),
-            Function(
-                Body,
-            ),
-            BlockStmt(
-                Stmts(
-                    11,
-                ),
-            ),
-            Stmt(
-                For,
-            ),
-            ForStmt(
-                Body,
-            ),
-            Stmt(
-                Block,
-            ),
-            BlockStmt(
-                Stmts(
-                    7,
-                ),
-            ),
-            Stmt(
-                Expr,
-            ),
-            ExprStmt(
-                Expr,
-            ),
-            Expr(
-                Assign,
-            ),
-            AssignExpr(
-                Right,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    4,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Member,
-            ),
-        ],
-        span: 637..645,
-    },
     Call {
         func: Variable(
             (
@@ -1122,6 +1051,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -1130,6 +1060,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -1138,6 +1069,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -1146,6 +1078,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Member(
@@ -1168,33 +1101,131 @@
                             Constant(
                                 Num(
                                     ConstantNumber(
-                                        TotalOrderF64(
-                                            3.0,
-                                        ),
+                                        3.0,
                                     ),
                                 ),
                             ),
                         ],
                     ),
                 ),
+                [
+                    Member {
+                        obj: Variable(
+                            (
+                                "x",
+                                #3,
+                            ),
+                        ),
+                        prop: Add(
+                            3,
+                            [
+                                Variable(
+                                    (
+                                        "i",
+                                        #3,
+                                    ),
+                                ),
+                                Constant(
+                                    Num(
+                                        ConstantNumber(
+                                            3.0,
+                                        ),
+                                    ),
+                                ),
+                            ],
+                        ),
+                        base_effects: [],
+                        ast_path: [
+                            Program(
+                                Script,
+                            ),
+                            Script(
+                                Body(
+                                    0,
+                                ),
+                            ),
+                            Stmt(
+                                Decl,
+                            ),
+                            Decl(
+                                Fn,
+                            ),
+                            FnDecl(
+                                Function,
+                            ),
+                            Function(
+                                Body,
+                            ),
+                            FunctionBody(
+                                Stmts(
+                                    11,
+                                ),
+                            ),
+                            Stmt(
+                                For,
+                            ),
+                            ForStmt(
+                                Body,
+                            ),
+                            Stmt(
+                                Block,
+                            ),
+                            BlockStmt(
+                                Stmts(
+                                    7,
+                                ),
+                            ),
+                            Stmt(
+                                Expr,
+                            ),
+                            ExprStmt(
+                                Expr,
+                            ),
+                            Expr(
+                                Assign,
+                            ),
+                            AssignExpr(
+                                Right,
+                            ),
+                            Expr(
+                                Call,
+                            ),
+                            CallExpr(
+                                Args(
+                                    4,
+                                ),
+                            ),
+                            ExprOrSpread(
+                                Expr,
+                            ),
+                            Expr(
+                                Member,
+                            ),
+                        ],
+                        span: 637..645,
+                        usage: Escapes,
+                    },
+                ],
             ),
             Value(
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                22.0,
-                            ),
+                            22.0,
                         ),
                     ),
                 ),
+                [],
             ),
             Value(
-                Unknown {
-                    original_value: None,
-                    reason: "unsupported expression",
-                    has_side_effects: true,
-                },
+                Constant(
+                    Num(
+                        ConstantNumber(
+                            -1044525330.0,
+                        ),
+                    ),
+                ),
+                [],
             ),
         ],
         ast_path: [
@@ -1218,7 +1249,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     11,
                 ),
@@ -1257,102 +1288,6 @@
         in_try: false,
         new: false,
     },
-    Member {
-        obj: Variable(
-            (
-                "x",
-                #3,
-            ),
-        ),
-        prop: Add(
-            3,
-            [
-                Variable(
-                    (
-                        "i",
-                        #3,
-                    ),
-                ),
-                Constant(
-                    Num(
-                        ConstantNumber(
-                            TotalOrderF64(
-                                4.0,
-                            ),
-                        ),
-                    ),
-                ),
-            ],
-        ),
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    0,
-                ),
-            ),
-            Stmt(
-                Decl,
-            ),
-            Decl(
-                Fn,
-            ),
-            FnDecl(
-                Function,
-            ),
-            Function(
-                Body,
-            ),
-            BlockStmt(
-                Stmts(
-                    11,
-                ),
-            ),
-            Stmt(
-                For,
-            ),
-            ForStmt(
-                Body,
-            ),
-            Stmt(
-                Block,
-            ),
-            BlockStmt(
-                Stmts(
-                    8,
-                ),
-            ),
-            Stmt(
-                Expr,
-            ),
-            ExprStmt(
-                Expr,
-            ),
-            Expr(
-                Assign,
-            ),
-            AssignExpr(
-                Right,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    4,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Member,
-            ),
-        ],
-        span: 691..699,
-    },
     Call {
         func: Variable(
             (
@@ -1368,6 +1303,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -1376,6 +1312,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -1384,6 +1321,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -1392,6 +1330,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Member(
@@ -1414,33 +1353,131 @@
                             Constant(
                                 Num(
                                     ConstantNumber(
-                                        TotalOrderF64(
-                                            4.0,
-                                        ),
+                                        4.0,
                                     ),
                                 ),
                             ),
                         ],
                     ),
                 ),
+                [
+                    Member {
+                        obj: Variable(
+                            (
+                                "x",
+                                #3,
+                            ),
+                        ),
+                        prop: Add(
+                            3,
+                            [
+                                Variable(
+                                    (
+                                        "i",
+                                        #3,
+                                    ),
+                                ),
+                                Constant(
+                                    Num(
+                                        ConstantNumber(
+                                            4.0,
+                                        ),
+                                    ),
+                                ),
+                            ],
+                        ),
+                        base_effects: [],
+                        ast_path: [
+                            Program(
+                                Script,
+                            ),
+                            Script(
+                                Body(
+                                    0,
+                                ),
+                            ),
+                            Stmt(
+                                Decl,
+                            ),
+                            Decl(
+                                Fn,
+                            ),
+                            FnDecl(
+                                Function,
+                            ),
+                            Function(
+                                Body,
+                            ),
+                            FunctionBody(
+                                Stmts(
+                                    11,
+                                ),
+                            ),
+                            Stmt(
+                                For,
+                            ),
+                            ForStmt(
+                                Body,
+                            ),
+                            Stmt(
+                                Block,
+                            ),
+                            BlockStmt(
+                                Stmts(
+                                    8,
+                                ),
+                            ),
+                            Stmt(
+                                Expr,
+                            ),
+                            ExprStmt(
+                                Expr,
+                            ),
+                            Expr(
+                                Assign,
+                            ),
+                            AssignExpr(
+                                Right,
+                            ),
+                            Expr(
+                                Call,
+                            ),
+                            CallExpr(
+                                Args(
+                                    4,
+                                ),
+                            ),
+                            ExprOrSpread(
+                                Expr,
+                            ),
+                            Expr(
+                                Member,
+                            ),
+                        ],
+                        span: 691..699,
+                        usage: Escapes,
+                    },
+                ],
             ),
             Value(
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                7.0,
-                            ),
+                            7.0,
                         ),
                     ),
                 ),
+                [],
             ),
             Value(
-                Unknown {
-                    original_value: None,
-                    reason: "unsupported expression",
-                    has_side_effects: true,
-                },
+                Constant(
+                    Num(
+                        ConstantNumber(
+                            -176418897.0,
+                        ),
+                    ),
+                ),
+                [],
             ),
         ],
         ast_path: [
@@ -1464,7 +1501,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     11,
                 ),
@@ -1503,102 +1540,6 @@
         in_try: false,
         new: false,
     },
-    Member {
-        obj: Variable(
-            (
-                "x",
-                #3,
-            ),
-        ),
-        prop: Add(
-            3,
-            [
-                Variable(
-                    (
-                        "i",
-                        #3,
-                    ),
-                ),
-                Constant(
-                    Num(
-                        ConstantNumber(
-                            TotalOrderF64(
-                                5.0,
-                            ),
-                        ),
-                    ),
-                ),
-            ],
-        ),
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    0,
-                ),
-            ),
-            Stmt(
-                Decl,
-            ),
-            Decl(
-                Fn,
-            ),
-            FnDecl(
-                Function,
-            ),
-            Function(
-                Body,
-            ),
-            BlockStmt(
-                Stmts(
-                    11,
-                ),
-            ),
-            Stmt(
-                For,
-            ),
-            ForStmt(
-                Body,
-            ),
-            Stmt(
-                Block,
-            ),
-            BlockStmt(
-                Stmts(
-                    9,
-                ),
-            ),
-            Stmt(
-                Expr,
-            ),
-            ExprStmt(
-                Expr,
-            ),
-            Expr(
-                Assign,
-            ),
-            AssignExpr(
-                Right,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    4,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Member,
-            ),
-        ],
-        span: 743..751,
-    },
     Call {
         func: Variable(
             (
@@ -1614,6 +1555,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -1622,6 +1564,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -1630,6 +1573,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -1638,6 +1582,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Member(
@@ -1660,37 +1605,131 @@
                             Constant(
                                 Num(
                                     ConstantNumber(
-                                        TotalOrderF64(
-                                            5.0,
-                                        ),
+                                        5.0,
                                     ),
                                 ),
                             ),
                         ],
                     ),
                 ),
+                [
+                    Member {
+                        obj: Variable(
+                            (
+                                "x",
+                                #3,
+                            ),
+                        ),
+                        prop: Add(
+                            3,
+                            [
+                                Variable(
+                                    (
+                                        "i",
+                                        #3,
+                                    ),
+                                ),
+                                Constant(
+                                    Num(
+                                        ConstantNumber(
+                                            5.0,
+                                        ),
+                                    ),
+                                ),
+                            ],
+                        ),
+                        base_effects: [],
+                        ast_path: [
+                            Program(
+                                Script,
+                            ),
+                            Script(
+                                Body(
+                                    0,
+                                ),
+                            ),
+                            Stmt(
+                                Decl,
+                            ),
+                            Decl(
+                                Fn,
+                            ),
+                            FnDecl(
+                                Function,
+                            ),
+                            Function(
+                                Body,
+                            ),
+                            FunctionBody(
+                                Stmts(
+                                    11,
+                                ),
+                            ),
+                            Stmt(
+                                For,
+                            ),
+                            ForStmt(
+                                Body,
+                            ),
+                            Stmt(
+                                Block,
+                            ),
+                            BlockStmt(
+                                Stmts(
+                                    9,
+                                ),
+                            ),
+                            Stmt(
+                                Expr,
+                            ),
+                            ExprStmt(
+                                Expr,
+                            ),
+                            Expr(
+                                Assign,
+                            ),
+                            AssignExpr(
+                                Right,
+                            ),
+                            Expr(
+                                Call,
+                            ),
+                            CallExpr(
+                                Args(
+                                    4,
+                                ),
+                            ),
+                            ExprOrSpread(
+                                Expr,
+                            ),
+                            Expr(
+                                Member,
+                            ),
+                        ],
+                        span: 743..751,
+                        usage: Escapes,
+                    },
+                ],
             ),
             Value(
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                12.0,
-                            ),
+                            12.0,
                         ),
                     ),
                 ),
+                [],
             ),
             Value(
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                1200080426.0,
-                            ),
+                            1200080426.0,
                         ),
                     ),
                 ),
+                [],
             ),
         ],
         ast_path: [
@@ -1714,7 +1753,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     11,
                 ),
@@ -1753,102 +1792,6 @@
         in_try: false,
         new: false,
     },
-    Member {
-        obj: Variable(
-            (
-                "x",
-                #3,
-            ),
-        ),
-        prop: Add(
-            3,
-            [
-                Variable(
-                    (
-                        "i",
-                        #3,
-                    ),
-                ),
-                Constant(
-                    Num(
-                        ConstantNumber(
-                            TotalOrderF64(
-                                6.0,
-                            ),
-                        ),
-                    ),
-                ),
-            ],
-        ),
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    0,
-                ),
-            ),
-            Stmt(
-                Decl,
-            ),
-            Decl(
-                Fn,
-            ),
-            FnDecl(
-                Function,
-            ),
-            Function(
-                Body,
-            ),
-            BlockStmt(
-                Stmts(
-                    11,
-                ),
-            ),
-            Stmt(
-                For,
-            ),
-            ForStmt(
-                Body,
-            ),
-            Stmt(
-                Block,
-            ),
-            BlockStmt(
-                Stmts(
-                    10,
-                ),
-            ),
-            Stmt(
-                Expr,
-            ),
-            ExprStmt(
-                Expr,
-            ),
-            Expr(
-                Assign,
-            ),
-            AssignExpr(
-                Right,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    4,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Member,
-            ),
-        ],
-        span: 796..804,
-    },
     Call {
         func: Variable(
             (
@@ -1864,6 +1807,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -1872,6 +1816,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -1880,6 +1825,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -1888,6 +1834,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Member(
@@ -1910,33 +1857,131 @@
                             Constant(
                                 Num(
                                     ConstantNumber(
-                                        TotalOrderF64(
-                                            6.0,
-                                        ),
+                                        6.0,
                                     ),
                                 ),
                             ),
                         ],
                     ),
                 ),
+                [
+                    Member {
+                        obj: Variable(
+                            (
+                                "x",
+                                #3,
+                            ),
+                        ),
+                        prop: Add(
+                            3,
+                            [
+                                Variable(
+                                    (
+                                        "i",
+                                        #3,
+                                    ),
+                                ),
+                                Constant(
+                                    Num(
+                                        ConstantNumber(
+                                            6.0,
+                                        ),
+                                    ),
+                                ),
+                            ],
+                        ),
+                        base_effects: [],
+                        ast_path: [
+                            Program(
+                                Script,
+                            ),
+                            Script(
+                                Body(
+                                    0,
+                                ),
+                            ),
+                            Stmt(
+                                Decl,
+                            ),
+                            Decl(
+                                Fn,
+                            ),
+                            FnDecl(
+                                Function,
+                            ),
+                            Function(
+                                Body,
+                            ),
+                            FunctionBody(
+                                Stmts(
+                                    11,
+                                ),
+                            ),
+                            Stmt(
+                                For,
+                            ),
+                            ForStmt(
+                                Body,
+                            ),
+                            Stmt(
+                                Block,
+                            ),
+                            BlockStmt(
+                                Stmts(
+                                    10,
+                                ),
+                            ),
+                            Stmt(
+                                Expr,
+                            ),
+                            ExprStmt(
+                                Expr,
+                            ),
+                            Expr(
+                                Assign,
+                            ),
+                            AssignExpr(
+                                Right,
+                            ),
+                            Expr(
+                                Call,
+                            ),
+                            CallExpr(
+                                Args(
+                                    4,
+                                ),
+                            ),
+                            ExprOrSpread(
+                                Expr,
+                            ),
+                            Expr(
+                                Member,
+                            ),
+                        ],
+                        span: 796..804,
+                        usage: Escapes,
+                    },
+                ],
             ),
             Value(
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                17.0,
-                            ),
+                            17.0,
                         ),
                     ),
                 ),
+                [],
             ),
             Value(
-                Unknown {
-                    original_value: None,
-                    reason: "unsupported expression",
-                    has_side_effects: true,
-                },
+                Constant(
+                    Num(
+                        ConstantNumber(
+                            -1473231341.0,
+                        ),
+                    ),
+                ),
+                [],
             ),
         ],
         ast_path: [
@@ -1960,7 +2005,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     11,
                 ),
@@ -1999,102 +2044,6 @@
         in_try: false,
         new: false,
     },
-    Member {
-        obj: Variable(
-            (
-                "x",
-                #3,
-            ),
-        ),
-        prop: Add(
-            3,
-            [
-                Variable(
-                    (
-                        "i",
-                        #3,
-                    ),
-                ),
-                Constant(
-                    Num(
-                        ConstantNumber(
-                            TotalOrderF64(
-                                7.0,
-                            ),
-                        ),
-                    ),
-                ),
-            ],
-        ),
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    0,
-                ),
-            ),
-            Stmt(
-                Decl,
-            ),
-            Decl(
-                Fn,
-            ),
-            FnDecl(
-                Function,
-            ),
-            Function(
-                Body,
-            ),
-            BlockStmt(
-                Stmts(
-                    11,
-                ),
-            ),
-            Stmt(
-                For,
-            ),
-            ForStmt(
-                Body,
-            ),
-            Stmt(
-                Block,
-            ),
-            BlockStmt(
-                Stmts(
-                    11,
-                ),
-            ),
-            Stmt(
-                Expr,
-            ),
-            ExprStmt(
-                Expr,
-            ),
-            Expr(
-                Assign,
-            ),
-            AssignExpr(
-                Right,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    4,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Member,
-            ),
-        ],
-        span: 850..858,
-    },
     Call {
         func: Variable(
             (
@@ -2110,6 +2059,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -2118,6 +2068,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -2126,6 +2077,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -2134,6 +2086,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Member(
@@ -2156,33 +2109,131 @@
                             Constant(
                                 Num(
                                     ConstantNumber(
-                                        TotalOrderF64(
-                                            7.0,
-                                        ),
+                                        7.0,
                                     ),
                                 ),
                             ),
                         ],
                     ),
                 ),
+                [
+                    Member {
+                        obj: Variable(
+                            (
+                                "x",
+                                #3,
+                            ),
+                        ),
+                        prop: Add(
+                            3,
+                            [
+                                Variable(
+                                    (
+                                        "i",
+                                        #3,
+                                    ),
+                                ),
+                                Constant(
+                                    Num(
+                                        ConstantNumber(
+                                            7.0,
+                                        ),
+                                    ),
+                                ),
+                            ],
+                        ),
+                        base_effects: [],
+                        ast_path: [
+                            Program(
+                                Script,
+                            ),
+                            Script(
+                                Body(
+                                    0,
+                                ),
+                            ),
+                            Stmt(
+                                Decl,
+                            ),
+                            Decl(
+                                Fn,
+                            ),
+                            FnDecl(
+                                Function,
+                            ),
+                            Function(
+                                Body,
+                            ),
+                            FunctionBody(
+                                Stmts(
+                                    11,
+                                ),
+                            ),
+                            Stmt(
+                                For,
+                            ),
+                            ForStmt(
+                                Body,
+                            ),
+                            Stmt(
+                                Block,
+                            ),
+                            BlockStmt(
+                                Stmts(
+                                    11,
+                                ),
+                            ),
+                            Stmt(
+                                Expr,
+                            ),
+                            ExprStmt(
+                                Expr,
+                            ),
+                            Expr(
+                                Assign,
+                            ),
+                            AssignExpr(
+                                Right,
+                            ),
+                            Expr(
+                                Call,
+                            ),
+                            CallExpr(
+                                Args(
+                                    4,
+                                ),
+                            ),
+                            ExprOrSpread(
+                                Expr,
+                            ),
+                            Expr(
+                                Member,
+                            ),
+                        ],
+                        span: 850..858,
+                        usage: Escapes,
+                    },
+                ],
             ),
             Value(
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                22.0,
-                            ),
+                            22.0,
                         ),
                     ),
                 ),
+                [],
             ),
             Value(
-                Unknown {
-                    original_value: None,
-                    reason: "unsupported expression",
-                    has_side_effects: true,
-                },
+                Constant(
+                    Num(
+                        ConstantNumber(
+                            -45705983.0,
+                        ),
+                    ),
+                ),
+                [],
             ),
         ],
         ast_path: [
@@ -2206,7 +2257,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     11,
                 ),
@@ -2245,102 +2296,6 @@
         in_try: false,
         new: false,
     },
-    Member {
-        obj: Variable(
-            (
-                "x",
-                #3,
-            ),
-        ),
-        prop: Add(
-            3,
-            [
-                Variable(
-                    (
-                        "i",
-                        #3,
-                    ),
-                ),
-                Constant(
-                    Num(
-                        ConstantNumber(
-                            TotalOrderF64(
-                                8.0,
-                            ),
-                        ),
-                    ),
-                ),
-            ],
-        ),
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    0,
-                ),
-            ),
-            Stmt(
-                Decl,
-            ),
-            Decl(
-                Fn,
-            ),
-            FnDecl(
-                Function,
-            ),
-            Function(
-                Body,
-            ),
-            BlockStmt(
-                Stmts(
-                    11,
-                ),
-            ),
-            Stmt(
-                For,
-            ),
-            ForStmt(
-                Body,
-            ),
-            Stmt(
-                Block,
-            ),
-            BlockStmt(
-                Stmts(
-                    12,
-                ),
-            ),
-            Stmt(
-                Expr,
-            ),
-            ExprStmt(
-                Expr,
-            ),
-            Expr(
-                Assign,
-            ),
-            AssignExpr(
-                Right,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    4,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Member,
-            ),
-        ],
-        span: 902..910,
-    },
     Call {
         func: Variable(
             (
@@ -2356,6 +2311,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -2364,6 +2320,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -2372,6 +2329,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -2380,6 +2338,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Member(
@@ -2402,37 +2361,131 @@
                             Constant(
                                 Num(
                                     ConstantNumber(
-                                        TotalOrderF64(
-                                            8.0,
-                                        ),
+                                        8.0,
                                     ),
                                 ),
                             ),
                         ],
                     ),
                 ),
+                [
+                    Member {
+                        obj: Variable(
+                            (
+                                "x",
+                                #3,
+                            ),
+                        ),
+                        prop: Add(
+                            3,
+                            [
+                                Variable(
+                                    (
+                                        "i",
+                                        #3,
+                                    ),
+                                ),
+                                Constant(
+                                    Num(
+                                        ConstantNumber(
+                                            8.0,
+                                        ),
+                                    ),
+                                ),
+                            ],
+                        ),
+                        base_effects: [],
+                        ast_path: [
+                            Program(
+                                Script,
+                            ),
+                            Script(
+                                Body(
+                                    0,
+                                ),
+                            ),
+                            Stmt(
+                                Decl,
+                            ),
+                            Decl(
+                                Fn,
+                            ),
+                            FnDecl(
+                                Function,
+                            ),
+                            Function(
+                                Body,
+                            ),
+                            FunctionBody(
+                                Stmts(
+                                    11,
+                                ),
+                            ),
+                            Stmt(
+                                For,
+                            ),
+                            ForStmt(
+                                Body,
+                            ),
+                            Stmt(
+                                Block,
+                            ),
+                            BlockStmt(
+                                Stmts(
+                                    12,
+                                ),
+                            ),
+                            Stmt(
+                                Expr,
+                            ),
+                            ExprStmt(
+                                Expr,
+                            ),
+                            Expr(
+                                Assign,
+                            ),
+                            AssignExpr(
+                                Right,
+                            ),
+                            Expr(
+                                Call,
+                            ),
+                            CallExpr(
+                                Args(
+                                    4,
+                                ),
+                            ),
+                            ExprOrSpread(
+                                Expr,
+                            ),
+                            Expr(
+                                Member,
+                            ),
+                        ],
+                        span: 902..910,
+                        usage: Escapes,
+                    },
+                ],
             ),
             Value(
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                7.0,
-                            ),
+                            7.0,
                         ),
                     ),
                 ),
+                [],
             ),
             Value(
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                1770035416.0,
-                            ),
+                            1770035416.0,
                         ),
                     ),
                 ),
+                [],
             ),
         ],
         ast_path: [
@@ -2456,7 +2509,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     11,
                 ),
@@ -2495,102 +2548,6 @@
         in_try: false,
         new: false,
     },
-    Member {
-        obj: Variable(
-            (
-                "x",
-                #3,
-            ),
-        ),
-        prop: Add(
-            3,
-            [
-                Variable(
-                    (
-                        "i",
-                        #3,
-                    ),
-                ),
-                Constant(
-                    Num(
-                        ConstantNumber(
-                            TotalOrderF64(
-                                9.0,
-                            ),
-                        ),
-                    ),
-                ),
-            ],
-        ),
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    0,
-                ),
-            ),
-            Stmt(
-                Decl,
-            ),
-            Decl(
-                Fn,
-            ),
-            FnDecl(
-                Function,
-            ),
-            Function(
-                Body,
-            ),
-            BlockStmt(
-                Stmts(
-                    11,
-                ),
-            ),
-            Stmt(
-                For,
-            ),
-            ForStmt(
-                Body,
-            ),
-            Stmt(
-                Block,
-            ),
-            BlockStmt(
-                Stmts(
-                    13,
-                ),
-            ),
-            Stmt(
-                Expr,
-            ),
-            ExprStmt(
-                Expr,
-            ),
-            Expr(
-                Assign,
-            ),
-            AssignExpr(
-                Right,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    4,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Member,
-            ),
-        ],
-        span: 954..962,
-    },
     Call {
         func: Variable(
             (
@@ -2606,6 +2563,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -2614,6 +2572,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -2622,6 +2581,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -2630,6 +2590,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Member(
@@ -2652,33 +2613,131 @@
                             Constant(
                                 Num(
                                     ConstantNumber(
-                                        TotalOrderF64(
-                                            9.0,
-                                        ),
+                                        9.0,
                                     ),
                                 ),
                             ),
                         ],
                     ),
                 ),
+                [
+                    Member {
+                        obj: Variable(
+                            (
+                                "x",
+                                #3,
+                            ),
+                        ),
+                        prop: Add(
+                            3,
+                            [
+                                Variable(
+                                    (
+                                        "i",
+                                        #3,
+                                    ),
+                                ),
+                                Constant(
+                                    Num(
+                                        ConstantNumber(
+                                            9.0,
+                                        ),
+                                    ),
+                                ),
+                            ],
+                        ),
+                        base_effects: [],
+                        ast_path: [
+                            Program(
+                                Script,
+                            ),
+                            Script(
+                                Body(
+                                    0,
+                                ),
+                            ),
+                            Stmt(
+                                Decl,
+                            ),
+                            Decl(
+                                Fn,
+                            ),
+                            FnDecl(
+                                Function,
+                            ),
+                            Function(
+                                Body,
+                            ),
+                            FunctionBody(
+                                Stmts(
+                                    11,
+                                ),
+                            ),
+                            Stmt(
+                                For,
+                            ),
+                            ForStmt(
+                                Body,
+                            ),
+                            Stmt(
+                                Block,
+                            ),
+                            BlockStmt(
+                                Stmts(
+                                    13,
+                                ),
+                            ),
+                            Stmt(
+                                Expr,
+                            ),
+                            ExprStmt(
+                                Expr,
+                            ),
+                            Expr(
+                                Assign,
+                            ),
+                            AssignExpr(
+                                Right,
+                            ),
+                            Expr(
+                                Call,
+                            ),
+                            CallExpr(
+                                Args(
+                                    4,
+                                ),
+                            ),
+                            ExprOrSpread(
+                                Expr,
+                            ),
+                            Expr(
+                                Member,
+                            ),
+                        ],
+                        span: 954..962,
+                        usage: Escapes,
+                    },
+                ],
             ),
             Value(
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                12.0,
-                            ),
+                            12.0,
                         ),
                     ),
                 ),
+                [],
             ),
             Value(
-                Unknown {
-                    original_value: None,
-                    reason: "unsupported expression",
-                    has_side_effects: true,
-                },
+                Constant(
+                    Num(
+                        ConstantNumber(
+                            -1958414417.0,
+                        ),
+                    ),
+                ),
+                [],
             ),
         ],
         ast_path: [
@@ -2702,7 +2761,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     11,
                 ),
@@ -2741,102 +2800,6 @@
         in_try: false,
         new: false,
     },
-    Member {
-        obj: Variable(
-            (
-                "x",
-                #3,
-            ),
-        ),
-        prop: Add(
-            3,
-            [
-                Variable(
-                    (
-                        "i",
-                        #3,
-                    ),
-                ),
-                Constant(
-                    Num(
-                        ConstantNumber(
-                            TotalOrderF64(
-                                10.0,
-                            ),
-                        ),
-                    ),
-                ),
-            ],
-        ),
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    0,
-                ),
-            ),
-            Stmt(
-                Decl,
-            ),
-            Decl(
-                Fn,
-            ),
-            FnDecl(
-                Function,
-            ),
-            Function(
-                Body,
-            ),
-            BlockStmt(
-                Stmts(
-                    11,
-                ),
-            ),
-            Stmt(
-                For,
-            ),
-            ForStmt(
-                Body,
-            ),
-            Stmt(
-                Block,
-            ),
-            BlockStmt(
-                Stmts(
-                    14,
-                ),
-            ),
-            Stmt(
-                Expr,
-            ),
-            ExprStmt(
-                Expr,
-            ),
-            Expr(
-                Assign,
-            ),
-            AssignExpr(
-                Right,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    4,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Member,
-            ),
-        ],
-        span: 1008..1017,
-    },
     Call {
         func: Variable(
             (
@@ -2852,6 +2815,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -2860,6 +2824,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -2868,6 +2833,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -2876,6 +2842,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Member(
@@ -2898,33 +2865,131 @@
                             Constant(
                                 Num(
                                     ConstantNumber(
-                                        TotalOrderF64(
-                                            10.0,
-                                        ),
+                                        10.0,
                                     ),
                                 ),
                             ),
                         ],
                     ),
                 ),
+                [
+                    Member {
+                        obj: Variable(
+                            (
+                                "x",
+                                #3,
+                            ),
+                        ),
+                        prop: Add(
+                            3,
+                            [
+                                Variable(
+                                    (
+                                        "i",
+                                        #3,
+                                    ),
+                                ),
+                                Constant(
+                                    Num(
+                                        ConstantNumber(
+                                            10.0,
+                                        ),
+                                    ),
+                                ),
+                            ],
+                        ),
+                        base_effects: [],
+                        ast_path: [
+                            Program(
+                                Script,
+                            ),
+                            Script(
+                                Body(
+                                    0,
+                                ),
+                            ),
+                            Stmt(
+                                Decl,
+                            ),
+                            Decl(
+                                Fn,
+                            ),
+                            FnDecl(
+                                Function,
+                            ),
+                            Function(
+                                Body,
+                            ),
+                            FunctionBody(
+                                Stmts(
+                                    11,
+                                ),
+                            ),
+                            Stmt(
+                                For,
+                            ),
+                            ForStmt(
+                                Body,
+                            ),
+                            Stmt(
+                                Block,
+                            ),
+                            BlockStmt(
+                                Stmts(
+                                    14,
+                                ),
+                            ),
+                            Stmt(
+                                Expr,
+                            ),
+                            ExprStmt(
+                                Expr,
+                            ),
+                            Expr(
+                                Assign,
+                            ),
+                            AssignExpr(
+                                Right,
+                            ),
+                            Expr(
+                                Call,
+                            ),
+                            CallExpr(
+                                Args(
+                                    4,
+                                ),
+                            ),
+                            ExprOrSpread(
+                                Expr,
+                            ),
+                            Expr(
+                                Member,
+                            ),
+                        ],
+                        span: 1008..1017,
+                        usage: Escapes,
+                    },
+                ],
             ),
             Value(
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                17.0,
-                            ),
+                            17.0,
                         ),
                     ),
                 ),
+                [],
             ),
             Value(
-                Unknown {
-                    original_value: None,
-                    reason: "unsupported expression",
-                    has_side_effects: true,
-                },
+                Constant(
+                    Num(
+                        ConstantNumber(
+                            -42063.0,
+                        ),
+                    ),
+                ),
+                [],
             ),
         ],
         ast_path: [
@@ -2948,7 +3013,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     11,
                 ),
@@ -2987,102 +3052,6 @@
         in_try: false,
         new: false,
     },
-    Member {
-        obj: Variable(
-            (
-                "x",
-                #3,
-            ),
-        ),
-        prop: Add(
-            3,
-            [
-                Variable(
-                    (
-                        "i",
-                        #3,
-                    ),
-                ),
-                Constant(
-                    Num(
-                        ConstantNumber(
-                            TotalOrderF64(
-                                11.0,
-                            ),
-                        ),
-                    ),
-                ),
-            ],
-        ),
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    0,
-                ),
-            ),
-            Stmt(
-                Decl,
-            ),
-            Decl(
-                Fn,
-            ),
-            FnDecl(
-                Function,
-            ),
-            Function(
-                Body,
-            ),
-            BlockStmt(
-                Stmts(
-                    11,
-                ),
-            ),
-            Stmt(
-                For,
-            ),
-            ForStmt(
-                Body,
-            ),
-            Stmt(
-                Block,
-            ),
-            BlockStmt(
-                Stmts(
-                    15,
-                ),
-            ),
-            Stmt(
-                Expr,
-            ),
-            ExprStmt(
-                Expr,
-            ),
-            Expr(
-                Assign,
-            ),
-            AssignExpr(
-                Right,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    4,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Member,
-            ),
-        ],
-        span: 1058..1067,
-    },
     Call {
         func: Variable(
             (
@@ -3098,6 +3067,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -3106,6 +3076,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -3114,6 +3085,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -3122,6 +3094,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Member(
@@ -3144,33 +3117,131 @@
                             Constant(
                                 Num(
                                     ConstantNumber(
-                                        TotalOrderF64(
-                                            11.0,
-                                        ),
+                                        11.0,
                                     ),
                                 ),
                             ),
                         ],
                     ),
                 ),
+                [
+                    Member {
+                        obj: Variable(
+                            (
+                                "x",
+                                #3,
+                            ),
+                        ),
+                        prop: Add(
+                            3,
+                            [
+                                Variable(
+                                    (
+                                        "i",
+                                        #3,
+                                    ),
+                                ),
+                                Constant(
+                                    Num(
+                                        ConstantNumber(
+                                            11.0,
+                                        ),
+                                    ),
+                                ),
+                            ],
+                        ),
+                        base_effects: [],
+                        ast_path: [
+                            Program(
+                                Script,
+                            ),
+                            Script(
+                                Body(
+                                    0,
+                                ),
+                            ),
+                            Stmt(
+                                Decl,
+                            ),
+                            Decl(
+                                Fn,
+                            ),
+                            FnDecl(
+                                Function,
+                            ),
+                            Function(
+                                Body,
+                            ),
+                            FunctionBody(
+                                Stmts(
+                                    11,
+                                ),
+                            ),
+                            Stmt(
+                                For,
+                            ),
+                            ForStmt(
+                                Body,
+                            ),
+                            Stmt(
+                                Block,
+                            ),
+                            BlockStmt(
+                                Stmts(
+                                    15,
+                                ),
+                            ),
+                            Stmt(
+                                Expr,
+                            ),
+                            ExprStmt(
+                                Expr,
+                            ),
+                            Expr(
+                                Assign,
+                            ),
+                            AssignExpr(
+                                Right,
+                            ),
+                            Expr(
+                                Call,
+                            ),
+                            CallExpr(
+                                Args(
+                                    4,
+                                ),
+                            ),
+                            ExprOrSpread(
+                                Expr,
+                            ),
+                            Expr(
+                                Member,
+                            ),
+                        ],
+                        span: 1058..1067,
+                        usage: Escapes,
+                    },
+                ],
             ),
             Value(
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                22.0,
-                            ),
+                            22.0,
                         ),
                     ),
                 ),
+                [],
             ),
             Value(
-                Unknown {
-                    original_value: None,
-                    reason: "unsupported expression",
-                    has_side_effects: true,
-                },
+                Constant(
+                    Num(
+                        ConstantNumber(
+                            -1990404162.0,
+                        ),
+                    ),
+                ),
+                [],
             ),
         ],
         ast_path: [
@@ -3194,7 +3265,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     11,
                 ),
@@ -3233,102 +3304,6 @@
         in_try: false,
         new: false,
     },
-    Member {
-        obj: Variable(
-            (
-                "x",
-                #3,
-            ),
-        ),
-        prop: Add(
-            3,
-            [
-                Variable(
-                    (
-                        "i",
-                        #3,
-                    ),
-                ),
-                Constant(
-                    Num(
-                        ConstantNumber(
-                            TotalOrderF64(
-                                12.0,
-                            ),
-                        ),
-                    ),
-                ),
-            ],
-        ),
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    0,
-                ),
-            ),
-            Stmt(
-                Decl,
-            ),
-            Decl(
-                Fn,
-            ),
-            FnDecl(
-                Function,
-            ),
-            Function(
-                Body,
-            ),
-            BlockStmt(
-                Stmts(
-                    11,
-                ),
-            ),
-            Stmt(
-                For,
-            ),
-            ForStmt(
-                Body,
-            ),
-            Stmt(
-                Block,
-            ),
-            BlockStmt(
-                Stmts(
-                    16,
-                ),
-            ),
-            Stmt(
-                Expr,
-            ),
-            ExprStmt(
-                Expr,
-            ),
-            Expr(
-                Assign,
-            ),
-            AssignExpr(
-                Right,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    4,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Member,
-            ),
-        ],
-        span: 1113..1122,
-    },
     Call {
         func: Variable(
             (
@@ -3344,6 +3319,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -3352,6 +3328,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -3360,6 +3337,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -3368,6 +3346,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Member(
@@ -3390,37 +3369,131 @@
                             Constant(
                                 Num(
                                     ConstantNumber(
-                                        TotalOrderF64(
-                                            12.0,
-                                        ),
+                                        12.0,
                                     ),
                                 ),
                             ),
                         ],
                     ),
                 ),
+                [
+                    Member {
+                        obj: Variable(
+                            (
+                                "x",
+                                #3,
+                            ),
+                        ),
+                        prop: Add(
+                            3,
+                            [
+                                Variable(
+                                    (
+                                        "i",
+                                        #3,
+                                    ),
+                                ),
+                                Constant(
+                                    Num(
+                                        ConstantNumber(
+                                            12.0,
+                                        ),
+                                    ),
+                                ),
+                            ],
+                        ),
+                        base_effects: [],
+                        ast_path: [
+                            Program(
+                                Script,
+                            ),
+                            Script(
+                                Body(
+                                    0,
+                                ),
+                            ),
+                            Stmt(
+                                Decl,
+                            ),
+                            Decl(
+                                Fn,
+                            ),
+                            FnDecl(
+                                Function,
+                            ),
+                            Function(
+                                Body,
+                            ),
+                            FunctionBody(
+                                Stmts(
+                                    11,
+                                ),
+                            ),
+                            Stmt(
+                                For,
+                            ),
+                            ForStmt(
+                                Body,
+                            ),
+                            Stmt(
+                                Block,
+                            ),
+                            BlockStmt(
+                                Stmts(
+                                    16,
+                                ),
+                            ),
+                            Stmt(
+                                Expr,
+                            ),
+                            ExprStmt(
+                                Expr,
+                            ),
+                            Expr(
+                                Assign,
+                            ),
+                            AssignExpr(
+                                Right,
+                            ),
+                            Expr(
+                                Call,
+                            ),
+                            CallExpr(
+                                Args(
+                                    4,
+                                ),
+                            ),
+                            ExprOrSpread(
+                                Expr,
+                            ),
+                            Expr(
+                                Member,
+                            ),
+                        ],
+                        span: 1113..1122,
+                        usage: Escapes,
+                    },
+                ],
             ),
             Value(
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                7.0,
-                            ),
+                            7.0,
                         ),
                     ),
                 ),
+                [],
             ),
             Value(
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                1804603682.0,
-                            ),
+                            1804603682.0,
                         ),
                     ),
                 ),
+                [],
             ),
         ],
         ast_path: [
@@ -3444,7 +3517,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     11,
                 ),
@@ -3483,102 +3556,6 @@
         in_try: false,
         new: false,
     },
-    Member {
-        obj: Variable(
-            (
-                "x",
-                #3,
-            ),
-        ),
-        prop: Add(
-            3,
-            [
-                Variable(
-                    (
-                        "i",
-                        #3,
-                    ),
-                ),
-                Constant(
-                    Num(
-                        ConstantNumber(
-                            TotalOrderF64(
-                                13.0,
-                            ),
-                        ),
-                    ),
-                ),
-            ],
-        ),
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    0,
-                ),
-            ),
-            Stmt(
-                Decl,
-            ),
-            Decl(
-                Fn,
-            ),
-            FnDecl(
-                Function,
-            ),
-            Function(
-                Body,
-            ),
-            BlockStmt(
-                Stmts(
-                    11,
-                ),
-            ),
-            Stmt(
-                For,
-            ),
-            ForStmt(
-                Body,
-            ),
-            Stmt(
-                Block,
-            ),
-            BlockStmt(
-                Stmts(
-                    17,
-                ),
-            ),
-            Stmt(
-                Expr,
-            ),
-            ExprStmt(
-                Expr,
-            ),
-            Expr(
-                Assign,
-            ),
-            AssignExpr(
-                Right,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    4,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Member,
-            ),
-        ],
-        span: 1166..1175,
-    },
     Call {
         func: Variable(
             (
@@ -3594,6 +3571,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -3602,6 +3580,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -3610,6 +3589,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -3618,6 +3598,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Member(
@@ -3640,33 +3621,131 @@
                             Constant(
                                 Num(
                                     ConstantNumber(
-                                        TotalOrderF64(
-                                            13.0,
-                                        ),
+                                        13.0,
                                     ),
                                 ),
                             ),
                         ],
                     ),
                 ),
+                [
+                    Member {
+                        obj: Variable(
+                            (
+                                "x",
+                                #3,
+                            ),
+                        ),
+                        prop: Add(
+                            3,
+                            [
+                                Variable(
+                                    (
+                                        "i",
+                                        #3,
+                                    ),
+                                ),
+                                Constant(
+                                    Num(
+                                        ConstantNumber(
+                                            13.0,
+                                        ),
+                                    ),
+                                ),
+                            ],
+                        ),
+                        base_effects: [],
+                        ast_path: [
+                            Program(
+                                Script,
+                            ),
+                            Script(
+                                Body(
+                                    0,
+                                ),
+                            ),
+                            Stmt(
+                                Decl,
+                            ),
+                            Decl(
+                                Fn,
+                            ),
+                            FnDecl(
+                                Function,
+                            ),
+                            Function(
+                                Body,
+                            ),
+                            FunctionBody(
+                                Stmts(
+                                    11,
+                                ),
+                            ),
+                            Stmt(
+                                For,
+                            ),
+                            ForStmt(
+                                Body,
+                            ),
+                            Stmt(
+                                Block,
+                            ),
+                            BlockStmt(
+                                Stmts(
+                                    17,
+                                ),
+                            ),
+                            Stmt(
+                                Expr,
+                            ),
+                            ExprStmt(
+                                Expr,
+                            ),
+                            Expr(
+                                Assign,
+                            ),
+                            AssignExpr(
+                                Right,
+                            ),
+                            Expr(
+                                Call,
+                            ),
+                            CallExpr(
+                                Args(
+                                    4,
+                                ),
+                            ),
+                            ExprOrSpread(
+                                Expr,
+                            ),
+                            Expr(
+                                Member,
+                            ),
+                        ],
+                        span: 1166..1175,
+                        usage: Escapes,
+                    },
+                ],
             ),
             Value(
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                12.0,
-                            ),
+                            12.0,
                         ),
                     ),
                 ),
+                [],
             ),
             Value(
-                Unknown {
-                    original_value: None,
-                    reason: "unsupported expression",
-                    has_side_effects: true,
-                },
+                Constant(
+                    Num(
+                        ConstantNumber(
+                            -40341101.0,
+                        ),
+                    ),
+                ),
+                [],
             ),
         ],
         ast_path: [
@@ -3690,7 +3769,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     11,
                 ),
@@ -3729,102 +3808,6 @@
         in_try: false,
         new: false,
     },
-    Member {
-        obj: Variable(
-            (
-                "x",
-                #3,
-            ),
-        ),
-        prop: Add(
-            3,
-            [
-                Variable(
-                    (
-                        "i",
-                        #3,
-                    ),
-                ),
-                Constant(
-                    Num(
-                        ConstantNumber(
-                            TotalOrderF64(
-                                14.0,
-                            ),
-                        ),
-                    ),
-                ),
-            ],
-        ),
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    0,
-                ),
-            ),
-            Stmt(
-                Decl,
-            ),
-            Decl(
-                Fn,
-            ),
-            FnDecl(
-                Function,
-            ),
-            Function(
-                Body,
-            ),
-            BlockStmt(
-                Stmts(
-                    11,
-                ),
-            ),
-            Stmt(
-                For,
-            ),
-            ForStmt(
-                Body,
-            ),
-            Stmt(
-                Block,
-            ),
-            BlockStmt(
-                Stmts(
-                    18,
-                ),
-            ),
-            Stmt(
-                Expr,
-            ),
-            ExprStmt(
-                Expr,
-            ),
-            Expr(
-                Assign,
-            ),
-            AssignExpr(
-                Right,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    4,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Member,
-            ),
-        ],
-        span: 1219..1228,
-    },
     Call {
         func: Variable(
             (
@@ -3840,6 +3823,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -3848,6 +3832,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -3856,6 +3841,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -3864,6 +3850,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Member(
@@ -3886,33 +3873,131 @@
                             Constant(
                                 Num(
                                     ConstantNumber(
-                                        TotalOrderF64(
-                                            14.0,
-                                        ),
+                                        14.0,
                                     ),
                                 ),
                             ),
                         ],
                     ),
                 ),
+                [
+                    Member {
+                        obj: Variable(
+                            (
+                                "x",
+                                #3,
+                            ),
+                        ),
+                        prop: Add(
+                            3,
+                            [
+                                Variable(
+                                    (
+                                        "i",
+                                        #3,
+                                    ),
+                                ),
+                                Constant(
+                                    Num(
+                                        ConstantNumber(
+                                            14.0,
+                                        ),
+                                    ),
+                                ),
+                            ],
+                        ),
+                        base_effects: [],
+                        ast_path: [
+                            Program(
+                                Script,
+                            ),
+                            Script(
+                                Body(
+                                    0,
+                                ),
+                            ),
+                            Stmt(
+                                Decl,
+                            ),
+                            Decl(
+                                Fn,
+                            ),
+                            FnDecl(
+                                Function,
+                            ),
+                            Function(
+                                Body,
+                            ),
+                            FunctionBody(
+                                Stmts(
+                                    11,
+                                ),
+                            ),
+                            Stmt(
+                                For,
+                            ),
+                            ForStmt(
+                                Body,
+                            ),
+                            Stmt(
+                                Block,
+                            ),
+                            BlockStmt(
+                                Stmts(
+                                    18,
+                                ),
+                            ),
+                            Stmt(
+                                Expr,
+                            ),
+                            ExprStmt(
+                                Expr,
+                            ),
+                            Expr(
+                                Assign,
+                            ),
+                            AssignExpr(
+                                Right,
+                            ),
+                            Expr(
+                                Call,
+                            ),
+                            CallExpr(
+                                Args(
+                                    4,
+                                ),
+                            ),
+                            ExprOrSpread(
+                                Expr,
+                            ),
+                            Expr(
+                                Member,
+                            ),
+                        ],
+                        span: 1219..1228,
+                        usage: Escapes,
+                    },
+                ],
             ),
             Value(
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                17.0,
-                            ),
+                            17.0,
                         ),
                     ),
                 ),
+                [],
             ),
             Value(
-                Unknown {
-                    original_value: None,
-                    reason: "unsupported expression",
-                    has_side_effects: true,
-                },
+                Constant(
+                    Num(
+                        ConstantNumber(
+                            -1502002290.0,
+                        ),
+                    ),
+                ),
+                [],
             ),
         ],
         ast_path: [
@@ -3936,7 +4021,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     11,
                 ),
@@ -3975,102 +4060,6 @@
         in_try: false,
         new: false,
     },
-    Member {
-        obj: Variable(
-            (
-                "x",
-                #3,
-            ),
-        ),
-        prop: Add(
-            3,
-            [
-                Variable(
-                    (
-                        "i",
-                        #3,
-                    ),
-                ),
-                Constant(
-                    Num(
-                        ConstantNumber(
-                            TotalOrderF64(
-                                15.0,
-                            ),
-                        ),
-                    ),
-                ),
-            ],
-        ),
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    0,
-                ),
-            ),
-            Stmt(
-                Decl,
-            ),
-            Decl(
-                Fn,
-            ),
-            FnDecl(
-                Function,
-            ),
-            Function(
-                Body,
-            ),
-            BlockStmt(
-                Stmts(
-                    11,
-                ),
-            ),
-            Stmt(
-                For,
-            ),
-            ForStmt(
-                Body,
-            ),
-            Stmt(
-                Block,
-            ),
-            BlockStmt(
-                Stmts(
-                    19,
-                ),
-            ),
-            Stmt(
-                Expr,
-            ),
-            ExprStmt(
-                Expr,
-            ),
-            Expr(
-                Assign,
-            ),
-            AssignExpr(
-                Right,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    4,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Member,
-            ),
-        ],
-        span: 1274..1283,
-    },
     Call {
         func: Variable(
             (
@@ -4086,6 +4075,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -4094,6 +4084,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -4102,6 +4093,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -4110,6 +4102,7 @@
                         #3,
                     ),
                 ),
+                [],
             ),
             Value(
                 Member(
@@ -4132,37 +4125,131 @@
                             Constant(
                                 Num(
                                     ConstantNumber(
-                                        TotalOrderF64(
-                                            15.0,
-                                        ),
+                                        15.0,
                                     ),
                                 ),
                             ),
                         ],
                     ),
                 ),
+                [
+                    Member {
+                        obj: Variable(
+                            (
+                                "x",
+                                #3,
+                            ),
+                        ),
+                        prop: Add(
+                            3,
+                            [
+                                Variable(
+                                    (
+                                        "i",
+                                        #3,
+                                    ),
+                                ),
+                                Constant(
+                                    Num(
+                                        ConstantNumber(
+                                            15.0,
+                                        ),
+                                    ),
+                                ),
+                            ],
+                        ),
+                        base_effects: [],
+                        ast_path: [
+                            Program(
+                                Script,
+                            ),
+                            Script(
+                                Body(
+                                    0,
+                                ),
+                            ),
+                            Stmt(
+                                Decl,
+                            ),
+                            Decl(
+                                Fn,
+                            ),
+                            FnDecl(
+                                Function,
+                            ),
+                            Function(
+                                Body,
+                            ),
+                            FunctionBody(
+                                Stmts(
+                                    11,
+                                ),
+                            ),
+                            Stmt(
+                                For,
+                            ),
+                            ForStmt(
+                                Body,
+                            ),
+                            Stmt(
+                                Block,
+                            ),
+                            BlockStmt(
+                                Stmts(
+                                    19,
+                                ),
+                            ),
+                            Stmt(
+                                Expr,
+                            ),
+                            ExprStmt(
+                                Expr,
+                            ),
+                            Expr(
+                                Assign,
+                            ),
+                            AssignExpr(
+                                Right,
+                            ),
+                            Expr(
+                                Call,
+                            ),
+                            CallExpr(
+                                Args(
+                                    4,
+                                ),
+                            ),
+                            ExprOrSpread(
+                                Expr,
+                            ),
+                            Expr(
+                                Member,
+                            ),
+                        ],
+                        span: 1274..1283,
+                        usage: Escapes,
+                    },
+                ],
             ),
             Value(
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                22.0,
-                            ),
+                            22.0,
                         ),
                     ),
                 ),
+                [],
             ),
             Value(
                 Constant(
                     Num(
                         ConstantNumber(
-                            TotalOrderF64(
-                                1236535329.0,
-                            ),
+                            1236535329.0,
                         ),
                     ),
                 ),
+                [],
             ),
         ],
         ast_path: [
@@ -4186,7 +4273,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     11,
                 ),
@@ -4247,7 +4334,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     12,
                 ),
@@ -4280,7 +4367,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     0,
                 ),
@@ -4305,718 +4392,6 @@
             ),
         ],
         span: 1459..1466,
-    },
-    FreeVar {
-        var: "bitRotateLeft",
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    1,
-                ),
-            ),
-            Stmt(
-                Decl,
-            ),
-            Decl(
-                Fn,
-            ),
-            FnDecl(
-                Function,
-            ),
-            Function(
-                Body,
-            ),
-            BlockStmt(
-                Stmts(
-                    0,
-                ),
-            ),
-            Stmt(
-                Return,
-            ),
-            ReturnStmt(
-                Arg,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    0,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Callee,
-            ),
-            Callee(
-                Expr,
-            ),
-            Expr(
-                Ident,
-            ),
-        ],
-        span: 1467..1480,
-    },
-    FreeVar {
-        var: "safeAdd",
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    1,
-                ),
-            ),
-            Stmt(
-                Decl,
-            ),
-            Decl(
-                Fn,
-            ),
-            FnDecl(
-                Function,
-            ),
-            Function(
-                Body,
-            ),
-            BlockStmt(
-                Stmts(
-                    0,
-                ),
-            ),
-            Stmt(
-                Return,
-            ),
-            ReturnStmt(
-                Arg,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    0,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    0,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Callee,
-            ),
-            Callee(
-                Expr,
-            ),
-            Expr(
-                Ident,
-            ),
-        ],
-        span: 1481..1488,
-    },
-    FreeVar {
-        var: "safeAdd",
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    1,
-                ),
-            ),
-            Stmt(
-                Decl,
-            ),
-            Decl(
-                Fn,
-            ),
-            FnDecl(
-                Function,
-            ),
-            Function(
-                Body,
-            ),
-            BlockStmt(
-                Stmts(
-                    0,
-                ),
-            ),
-            Stmt(
-                Return,
-            ),
-            ReturnStmt(
-                Arg,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    0,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    0,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    0,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Callee,
-            ),
-            Callee(
-                Expr,
-            ),
-            Expr(
-                Ident,
-            ),
-        ],
-        span: 1489..1496,
-    },
-    Call {
-        func: FreeVar(
-            "safeAdd",
-        ),
-        args: [
-            Value(
-                Variable(
-                    (
-                        "a",
-                        #5,
-                    ),
-                ),
-            ),
-            Value(
-                Variable(
-                    (
-                        "q",
-                        #5,
-                    ),
-                ),
-            ),
-        ],
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    1,
-                ),
-            ),
-            Stmt(
-                Decl,
-            ),
-            Decl(
-                Fn,
-            ),
-            FnDecl(
-                Function,
-            ),
-            Function(
-                Body,
-            ),
-            BlockStmt(
-                Stmts(
-                    0,
-                ),
-            ),
-            Stmt(
-                Return,
-            ),
-            ReturnStmt(
-                Arg,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    0,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    0,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    0,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Call,
-            ),
-        ],
-        span: 1489..1502,
-        in_try: false,
-        new: false,
-    },
-    FreeVar {
-        var: "safeAdd",
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    1,
-                ),
-            ),
-            Stmt(
-                Decl,
-            ),
-            Decl(
-                Fn,
-            ),
-            FnDecl(
-                Function,
-            ),
-            Function(
-                Body,
-            ),
-            BlockStmt(
-                Stmts(
-                    0,
-                ),
-            ),
-            Stmt(
-                Return,
-            ),
-            ReturnStmt(
-                Arg,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    0,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    0,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    1,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Callee,
-            ),
-            Callee(
-                Expr,
-            ),
-            Expr(
-                Ident,
-            ),
-        ],
-        span: 1504..1511,
-    },
-    Call {
-        func: FreeVar(
-            "safeAdd",
-        ),
-        args: [
-            Value(
-                Variable(
-                    (
-                        "x",
-                        #5,
-                    ),
-                ),
-            ),
-            Value(
-                Variable(
-                    (
-                        "t",
-                        #5,
-                    ),
-                ),
-            ),
-        ],
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    1,
-                ),
-            ),
-            Stmt(
-                Decl,
-            ),
-            Decl(
-                Fn,
-            ),
-            FnDecl(
-                Function,
-            ),
-            Function(
-                Body,
-            ),
-            BlockStmt(
-                Stmts(
-                    0,
-                ),
-            ),
-            Stmt(
-                Return,
-            ),
-            ReturnStmt(
-                Arg,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    0,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    0,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    1,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Call,
-            ),
-        ],
-        span: 1504..1517,
-        in_try: false,
-        new: false,
-    },
-    Call {
-        func: FreeVar(
-            "safeAdd",
-        ),
-        args: [
-            Value(
-                Call(
-                    4,
-                    FreeVar(
-                        "safeAdd",
-                    ),
-                    [
-                        Variable(
-                            (
-                                "a",
-                                #5,
-                            ),
-                        ),
-                        Variable(
-                            (
-                                "q",
-                                #5,
-                            ),
-                        ),
-                    ],
-                ),
-            ),
-            Value(
-                Call(
-                    4,
-                    FreeVar(
-                        "safeAdd",
-                    ),
-                    [
-                        Variable(
-                            (
-                                "x",
-                                #5,
-                            ),
-                        ),
-                        Variable(
-                            (
-                                "t",
-                                #5,
-                            ),
-                        ),
-                    ],
-                ),
-            ),
-        ],
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    1,
-                ),
-            ),
-            Stmt(
-                Decl,
-            ),
-            Decl(
-                Fn,
-            ),
-            FnDecl(
-                Function,
-            ),
-            Function(
-                Body,
-            ),
-            BlockStmt(
-                Stmts(
-                    0,
-                ),
-            ),
-            Stmt(
-                Return,
-            ),
-            ReturnStmt(
-                Arg,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    0,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    0,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Call,
-            ),
-        ],
-        span: 1481..1518,
-        in_try: false,
-        new: false,
-    },
-    Call {
-        func: FreeVar(
-            "bitRotateLeft",
-        ),
-        args: [
-            Value(
-                Call(
-                    10,
-                    FreeVar(
-                        "safeAdd",
-                    ),
-                    [
-                        Call(
-                            4,
-                            FreeVar(
-                                "safeAdd",
-                            ),
-                            [
-                                Variable(
-                                    (
-                                        "a",
-                                        #5,
-                                    ),
-                                ),
-                                Variable(
-                                    (
-                                        "q",
-                                        #5,
-                                    ),
-                                ),
-                            ],
-                        ),
-                        Call(
-                            4,
-                            FreeVar(
-                                "safeAdd",
-                            ),
-                            [
-                                Variable(
-                                    (
-                                        "x",
-                                        #5,
-                                    ),
-                                ),
-                                Variable(
-                                    (
-                                        "t",
-                                        #5,
-                                    ),
-                                ),
-                            ],
-                        ),
-                    ],
-                ),
-            ),
-            Value(
-                Variable(
-                    (
-                        "s",
-                        #5,
-                    ),
-                ),
-            ),
-        ],
-        ast_path: [
-            Program(
-                Script,
-            ),
-            Script(
-                Body(
-                    1,
-                ),
-            ),
-            Stmt(
-                Decl,
-            ),
-            Decl(
-                Fn,
-            ),
-            FnDecl(
-                Function,
-            ),
-            Function(
-                Body,
-            ),
-            BlockStmt(
-                Stmts(
-                    0,
-                ),
-            ),
-            Stmt(
-                Return,
-            ),
-            ReturnStmt(
-                Arg,
-            ),
-            Expr(
-                Call,
-            ),
-            CallExpr(
-                Args(
-                    0,
-                ),
-            ),
-            ExprOrSpread(
-                Expr,
-            ),
-            Expr(
-                Call,
-            ),
-        ],
-        span: 1467..1522,
-        in_try: false,
-        new: false,
     },
     Call {
         func: FreeVar(
@@ -5086,6 +4461,731 @@
                         ),
                     ],
                 ),
+                [
+                    FreeVar {
+                        var: "bitRotateLeft",
+                        ast_path: [
+                            Program(
+                                Script,
+                            ),
+                            Script(
+                                Body(
+                                    1,
+                                ),
+                            ),
+                            Stmt(
+                                Decl,
+                            ),
+                            Decl(
+                                Fn,
+                            ),
+                            FnDecl(
+                                Function,
+                            ),
+                            Function(
+                                Body,
+                            ),
+                            FunctionBody(
+                                Stmts(
+                                    0,
+                                ),
+                            ),
+                            Stmt(
+                                Return,
+                            ),
+                            ReturnStmt(
+                                Arg,
+                            ),
+                            Expr(
+                                Call,
+                            ),
+                            CallExpr(
+                                Args(
+                                    0,
+                                ),
+                            ),
+                            ExprOrSpread(
+                                Expr,
+                            ),
+                            Expr(
+                                Call,
+                            ),
+                            CallExpr(
+                                Callee,
+                            ),
+                            Callee(
+                                Expr,
+                            ),
+                            Expr(
+                                Ident,
+                            ),
+                        ],
+                        span: 1467..1480,
+                    },
+                    Call {
+                        func: FreeVar(
+                            "bitRotateLeft",
+                        ),
+                        args: [
+                            Value(
+                                Call(
+                                    10,
+                                    FreeVar(
+                                        "safeAdd",
+                                    ),
+                                    [
+                                        Call(
+                                            4,
+                                            FreeVar(
+                                                "safeAdd",
+                                            ),
+                                            [
+                                                Variable(
+                                                    (
+                                                        "a",
+                                                        #5,
+                                                    ),
+                                                ),
+                                                Variable(
+                                                    (
+                                                        "q",
+                                                        #5,
+                                                    ),
+                                                ),
+                                            ],
+                                        ),
+                                        Call(
+                                            4,
+                                            FreeVar(
+                                                "safeAdd",
+                                            ),
+                                            [
+                                                Variable(
+                                                    (
+                                                        "x",
+                                                        #5,
+                                                    ),
+                                                ),
+                                                Variable(
+                                                    (
+                                                        "t",
+                                                        #5,
+                                                    ),
+                                                ),
+                                            ],
+                                        ),
+                                    ],
+                                ),
+                                [
+                                    FreeVar {
+                                        var: "safeAdd",
+                                        ast_path: [
+                                            Program(
+                                                Script,
+                                            ),
+                                            Script(
+                                                Body(
+                                                    1,
+                                                ),
+                                            ),
+                                            Stmt(
+                                                Decl,
+                                            ),
+                                            Decl(
+                                                Fn,
+                                            ),
+                                            FnDecl(
+                                                Function,
+                                            ),
+                                            Function(
+                                                Body,
+                                            ),
+                                            FunctionBody(
+                                                Stmts(
+                                                    0,
+                                                ),
+                                            ),
+                                            Stmt(
+                                                Return,
+                                            ),
+                                            ReturnStmt(
+                                                Arg,
+                                            ),
+                                            Expr(
+                                                Call,
+                                            ),
+                                            CallExpr(
+                                                Args(
+                                                    0,
+                                                ),
+                                            ),
+                                            ExprOrSpread(
+                                                Expr,
+                                            ),
+                                            Expr(
+                                                Call,
+                                            ),
+                                            CallExpr(
+                                                Args(
+                                                    0,
+                                                ),
+                                            ),
+                                            ExprOrSpread(
+                                                Expr,
+                                            ),
+                                            Expr(
+                                                Call,
+                                            ),
+                                            CallExpr(
+                                                Callee,
+                                            ),
+                                            Callee(
+                                                Expr,
+                                            ),
+                                            Expr(
+                                                Ident,
+                                            ),
+                                        ],
+                                        span: 1481..1488,
+                                    },
+                                    Call {
+                                        func: FreeVar(
+                                            "safeAdd",
+                                        ),
+                                        args: [
+                                            Value(
+                                                Call(
+                                                    4,
+                                                    FreeVar(
+                                                        "safeAdd",
+                                                    ),
+                                                    [
+                                                        Variable(
+                                                            (
+                                                                "a",
+                                                                #5,
+                                                            ),
+                                                        ),
+                                                        Variable(
+                                                            (
+                                                                "q",
+                                                                #5,
+                                                            ),
+                                                        ),
+                                                    ],
+                                                ),
+                                                [
+                                                    FreeVar {
+                                                        var: "safeAdd",
+                                                        ast_path: [
+                                                            Program(
+                                                                Script,
+                                                            ),
+                                                            Script(
+                                                                Body(
+                                                                    1,
+                                                                ),
+                                                            ),
+                                                            Stmt(
+                                                                Decl,
+                                                            ),
+                                                            Decl(
+                                                                Fn,
+                                                            ),
+                                                            FnDecl(
+                                                                Function,
+                                                            ),
+                                                            Function(
+                                                                Body,
+                                                            ),
+                                                            FunctionBody(
+                                                                Stmts(
+                                                                    0,
+                                                                ),
+                                                            ),
+                                                            Stmt(
+                                                                Return,
+                                                            ),
+                                                            ReturnStmt(
+                                                                Arg,
+                                                            ),
+                                                            Expr(
+                                                                Call,
+                                                            ),
+                                                            CallExpr(
+                                                                Args(
+                                                                    0,
+                                                                ),
+                                                            ),
+                                                            ExprOrSpread(
+                                                                Expr,
+                                                            ),
+                                                            Expr(
+                                                                Call,
+                                                            ),
+                                                            CallExpr(
+                                                                Args(
+                                                                    0,
+                                                                ),
+                                                            ),
+                                                            ExprOrSpread(
+                                                                Expr,
+                                                            ),
+                                                            Expr(
+                                                                Call,
+                                                            ),
+                                                            CallExpr(
+                                                                Args(
+                                                                    0,
+                                                                ),
+                                                            ),
+                                                            ExprOrSpread(
+                                                                Expr,
+                                                            ),
+                                                            Expr(
+                                                                Call,
+                                                            ),
+                                                            CallExpr(
+                                                                Callee,
+                                                            ),
+                                                            Callee(
+                                                                Expr,
+                                                            ),
+                                                            Expr(
+                                                                Ident,
+                                                            ),
+                                                        ],
+                                                        span: 1489..1496,
+                                                    },
+                                                    Call {
+                                                        func: FreeVar(
+                                                            "safeAdd",
+                                                        ),
+                                                        args: [
+                                                            Value(
+                                                                Variable(
+                                                                    (
+                                                                        "a",
+                                                                        #5,
+                                                                    ),
+                                                                ),
+                                                                [],
+                                                            ),
+                                                            Value(
+                                                                Variable(
+                                                                    (
+                                                                        "q",
+                                                                        #5,
+                                                                    ),
+                                                                ),
+                                                                [],
+                                                            ),
+                                                        ],
+                                                        ast_path: [
+                                                            Program(
+                                                                Script,
+                                                            ),
+                                                            Script(
+                                                                Body(
+                                                                    1,
+                                                                ),
+                                                            ),
+                                                            Stmt(
+                                                                Decl,
+                                                            ),
+                                                            Decl(
+                                                                Fn,
+                                                            ),
+                                                            FnDecl(
+                                                                Function,
+                                                            ),
+                                                            Function(
+                                                                Body,
+                                                            ),
+                                                            FunctionBody(
+                                                                Stmts(
+                                                                    0,
+                                                                ),
+                                                            ),
+                                                            Stmt(
+                                                                Return,
+                                                            ),
+                                                            ReturnStmt(
+                                                                Arg,
+                                                            ),
+                                                            Expr(
+                                                                Call,
+                                                            ),
+                                                            CallExpr(
+                                                                Args(
+                                                                    0,
+                                                                ),
+                                                            ),
+                                                            ExprOrSpread(
+                                                                Expr,
+                                                            ),
+                                                            Expr(
+                                                                Call,
+                                                            ),
+                                                            CallExpr(
+                                                                Args(
+                                                                    0,
+                                                                ),
+                                                            ),
+                                                            ExprOrSpread(
+                                                                Expr,
+                                                            ),
+                                                            Expr(
+                                                                Call,
+                                                            ),
+                                                            CallExpr(
+                                                                Args(
+                                                                    0,
+                                                                ),
+                                                            ),
+                                                            ExprOrSpread(
+                                                                Expr,
+                                                            ),
+                                                            Expr(
+                                                                Call,
+                                                            ),
+                                                        ],
+                                                        span: 1489..1502,
+                                                        in_try: false,
+                                                        new: false,
+                                                    },
+                                                ],
+                                            ),
+                                            Value(
+                                                Call(
+                                                    4,
+                                                    FreeVar(
+                                                        "safeAdd",
+                                                    ),
+                                                    [
+                                                        Variable(
+                                                            (
+                                                                "x",
+                                                                #5,
+                                                            ),
+                                                        ),
+                                                        Variable(
+                                                            (
+                                                                "t",
+                                                                #5,
+                                                            ),
+                                                        ),
+                                                    ],
+                                                ),
+                                                [
+                                                    FreeVar {
+                                                        var: "safeAdd",
+                                                        ast_path: [
+                                                            Program(
+                                                                Script,
+                                                            ),
+                                                            Script(
+                                                                Body(
+                                                                    1,
+                                                                ),
+                                                            ),
+                                                            Stmt(
+                                                                Decl,
+                                                            ),
+                                                            Decl(
+                                                                Fn,
+                                                            ),
+                                                            FnDecl(
+                                                                Function,
+                                                            ),
+                                                            Function(
+                                                                Body,
+                                                            ),
+                                                            FunctionBody(
+                                                                Stmts(
+                                                                    0,
+                                                                ),
+                                                            ),
+                                                            Stmt(
+                                                                Return,
+                                                            ),
+                                                            ReturnStmt(
+                                                                Arg,
+                                                            ),
+                                                            Expr(
+                                                                Call,
+                                                            ),
+                                                            CallExpr(
+                                                                Args(
+                                                                    0,
+                                                                ),
+                                                            ),
+                                                            ExprOrSpread(
+                                                                Expr,
+                                                            ),
+                                                            Expr(
+                                                                Call,
+                                                            ),
+                                                            CallExpr(
+                                                                Args(
+                                                                    0,
+                                                                ),
+                                                            ),
+                                                            ExprOrSpread(
+                                                                Expr,
+                                                            ),
+                                                            Expr(
+                                                                Call,
+                                                            ),
+                                                            CallExpr(
+                                                                Args(
+                                                                    1,
+                                                                ),
+                                                            ),
+                                                            ExprOrSpread(
+                                                                Expr,
+                                                            ),
+                                                            Expr(
+                                                                Call,
+                                                            ),
+                                                            CallExpr(
+                                                                Callee,
+                                                            ),
+                                                            Callee(
+                                                                Expr,
+                                                            ),
+                                                            Expr(
+                                                                Ident,
+                                                            ),
+                                                        ],
+                                                        span: 1504..1511,
+                                                    },
+                                                    Call {
+                                                        func: FreeVar(
+                                                            "safeAdd",
+                                                        ),
+                                                        args: [
+                                                            Value(
+                                                                Variable(
+                                                                    (
+                                                                        "x",
+                                                                        #5,
+                                                                    ),
+                                                                ),
+                                                                [],
+                                                            ),
+                                                            Value(
+                                                                Variable(
+                                                                    (
+                                                                        "t",
+                                                                        #5,
+                                                                    ),
+                                                                ),
+                                                                [],
+                                                            ),
+                                                        ],
+                                                        ast_path: [
+                                                            Program(
+                                                                Script,
+                                                            ),
+                                                            Script(
+                                                                Body(
+                                                                    1,
+                                                                ),
+                                                            ),
+                                                            Stmt(
+                                                                Decl,
+                                                            ),
+                                                            Decl(
+                                                                Fn,
+                                                            ),
+                                                            FnDecl(
+                                                                Function,
+                                                            ),
+                                                            Function(
+                                                                Body,
+                                                            ),
+                                                            FunctionBody(
+                                                                Stmts(
+                                                                    0,
+                                                                ),
+                                                            ),
+                                                            Stmt(
+                                                                Return,
+                                                            ),
+                                                            ReturnStmt(
+                                                                Arg,
+                                                            ),
+                                                            Expr(
+                                                                Call,
+                                                            ),
+                                                            CallExpr(
+                                                                Args(
+                                                                    0,
+                                                                ),
+                                                            ),
+                                                            ExprOrSpread(
+                                                                Expr,
+                                                            ),
+                                                            Expr(
+                                                                Call,
+                                                            ),
+                                                            CallExpr(
+                                                                Args(
+                                                                    0,
+                                                                ),
+                                                            ),
+                                                            ExprOrSpread(
+                                                                Expr,
+                                                            ),
+                                                            Expr(
+                                                                Call,
+                                                            ),
+                                                            CallExpr(
+                                                                Args(
+                                                                    1,
+                                                                ),
+                                                            ),
+                                                            ExprOrSpread(
+                                                                Expr,
+                                                            ),
+                                                            Expr(
+                                                                Call,
+                                                            ),
+                                                        ],
+                                                        span: 1504..1517,
+                                                        in_try: false,
+                                                        new: false,
+                                                    },
+                                                ],
+                                            ),
+                                        ],
+                                        ast_path: [
+                                            Program(
+                                                Script,
+                                            ),
+                                            Script(
+                                                Body(
+                                                    1,
+                                                ),
+                                            ),
+                                            Stmt(
+                                                Decl,
+                                            ),
+                                            Decl(
+                                                Fn,
+                                            ),
+                                            FnDecl(
+                                                Function,
+                                            ),
+                                            Function(
+                                                Body,
+                                            ),
+                                            FunctionBody(
+                                                Stmts(
+                                                    0,
+                                                ),
+                                            ),
+                                            Stmt(
+                                                Return,
+                                            ),
+                                            ReturnStmt(
+                                                Arg,
+                                            ),
+                                            Expr(
+                                                Call,
+                                            ),
+                                            CallExpr(
+                                                Args(
+                                                    0,
+                                                ),
+                                            ),
+                                            ExprOrSpread(
+                                                Expr,
+                                            ),
+                                            Expr(
+                                                Call,
+                                            ),
+                                            CallExpr(
+                                                Args(
+                                                    0,
+                                                ),
+                                            ),
+                                            ExprOrSpread(
+                                                Expr,
+                                            ),
+                                            Expr(
+                                                Call,
+                                            ),
+                                        ],
+                                        span: 1481..1518,
+                                        in_try: false,
+                                        new: false,
+                                    },
+                                ],
+                            ),
+                            Value(
+                                Variable(
+                                    (
+                                        "s",
+                                        #5,
+                                    ),
+                                ),
+                                [],
+                            ),
+                        ],
+                        ast_path: [
+                            Program(
+                                Script,
+                            ),
+                            Script(
+                                Body(
+                                    1,
+                                ),
+                            ),
+                            Stmt(
+                                Decl,
+                            ),
+                            Decl(
+                                Fn,
+                            ),
+                            FnDecl(
+                                Function,
+                            ),
+                            Function(
+                                Body,
+                            ),
+                            FunctionBody(
+                                Stmts(
+                                    0,
+                                ),
+                            ),
+                            Stmt(
+                                Return,
+                            ),
+                            ReturnStmt(
+                                Arg,
+                            ),
+                            Expr(
+                                Call,
+                            ),
+                            CallExpr(
+                                Args(
+                                    0,
+                                ),
+                            ),
+                            ExprOrSpread(
+                                Expr,
+                            ),
+                            Expr(
+                                Call,
+                            ),
+                        ],
+                        span: 1467..1522,
+                        in_try: false,
+                        new: false,
+                    },
+                ],
             ),
             Value(
                 Variable(
@@ -5094,6 +5194,7 @@
                         #5,
                     ),
                 ),
+                [],
             ),
         ],
         ast_path: [
@@ -5117,7 +5218,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     0,
                 ),
@@ -5158,7 +5259,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     0,
                 ),
@@ -5182,6 +5283,7 @@
                     reason: "unsupported expression",
                     has_side_effects: true,
                 },
+                [],
             ),
             Value(
                 Variable(
@@ -5190,6 +5292,7 @@
                         #6,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -5198,6 +5301,7 @@
                         #6,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -5206,6 +5310,7 @@
                         #6,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -5214,6 +5319,7 @@
                         #6,
                     ),
                 ),
+                [],
             ),
             Value(
                 Variable(
@@ -5222,6 +5328,7 @@
                         #6,
                     ),
                 ),
+                [],
             ),
         ],
         ast_path: [
@@ -5245,7 +5352,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     0,
                 ),
@@ -5286,7 +5393,7 @@
             Function(
                 Body,
             ),
-            BlockStmt(
+            FunctionBody(
                 Stmts(
                     0,
                 ),

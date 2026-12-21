@@ -1,18 +1,20 @@
 use anyhow::Result;
 use bincode::{Decode, Encode};
 use swc_core::{
-    common::util::take::Take,
-    ecma::ast::{CallExpr, Callee, Expr, ExprOrSpread, Lit},
+    common::{DUMMY_SP, util::take::Take},
+    ecma::ast::{ArrayLit, CallExpr, Callee, Expr, ExprOrSpread, Lit, Null},
     quote_expr,
 };
 use turbo_rcstr::{RcStr, rcstr};
 use turbo_tasks::{
-    NonLocalValue, ResolvedVc, ValueToString, Vc, debug::ValueDebugFormat, trace::TraceRawVcs,
-    turbofmt,
+    NonLocalValue, ResolvedVc, ValueToString, Vc, debug::ValueDebugFormat, turbofmt,
 };
 use turbo_tasks_fs::FileSystemPath;
 use turbopack_core::{
-    chunk::{ChunkableModule, ChunkingContext, ChunkingType, EvaluatableAsset},
+    chunk::{
+        ChunkableModule, ChunkingContext, ChunkingType, EvaluatableAsset, ModuleChunkItemIdExt,
+        worker_type::WorkerType,
+    },
     context::AssetContext,
     issue::{IssueExt, IssueSeverity, IssueSource, StyledString, code_gen::CodeGenerationIssue},
     module::Module,
@@ -26,13 +28,18 @@ use turbopack_core::{
 };
 
 use crate::{
+    ast_path_trie::{AstPathId, AstPathTrie, AstPathTrieBuilder},
+    chunk::EcmascriptChunkPlaceable,
     code_gen::{CodeGen, CodeGeneration, IntoCodeGenReference},
     create_visitor,
     references::{
-        AstPath,
+        esm::generated_export_key,
         pattern_mapping::{PatternMapping, ResolveType},
+        raw::resolve_static_files,
     },
-    worker_chunk::{WorkerType, module::WorkerLoaderModule},
+    runtime_functions::TURBOPACK_REQUIRE,
+    utils::module_id_to_lit,
+    worker_chunk::module::create_worker_module,
 };
 
 /// A unified reference to a Worker (web or Node.js) that creates an isolated chunk group
@@ -45,7 +52,7 @@ pub struct WorkerAssetReference {
     pub request: WorkerRequest,
     pub issue_source: IssueSource,
     pub error_mode: ResolveErrorMode,
-    /// When true, skip creating WorkerLoaderModule and return the inner module directly.
+    /// When true, return the resolved modules without validating them as worker entries.
     /// This is used when we're only tracing dependencies, not generating code.
     pub tracing_only: bool,
 }
@@ -56,10 +63,10 @@ pub struct WorkerAssetReference {
 pub enum WorkerRequest {
     /// Web workers use Request (URLs)
     Url(ResolvedVc<Request>),
-    /// Node.js workers use Pattern (file paths) with a context directory that should be the server
-    /// working directory
+    /// Node.js workers resolve static project files and the complete request in the package.
     Pattern {
-        context_dir: FileSystemPath,
+        static_files_only_context_dir: Option<FileSystemPath>,
+        fallback_context_dir: FileSystemPath,
         path: ResolvedVc<Pattern>,
         collect_affecting_sources: bool,
     },
@@ -90,7 +97,8 @@ impl WorkerAssetReference {
 
     pub fn new_node_worker_thread(
         origin: ResolvedVc<Box<dyn ResolveOrigin>>,
-        context_dir: FileSystemPath,
+        static_files_only_context_dir: Option<FileSystemPath>,
+        fallback_context_dir: FileSystemPath,
         path: ResolvedVc<Pattern>,
         collect_affecting_sources: bool,
         issue_source: IssueSource,
@@ -101,7 +109,8 @@ impl WorkerAssetReference {
             worker_type: WorkerType::NodeWorkerThread,
             origin,
             request: WorkerRequest::Pattern {
-                context_dir,
+                static_files_only_context_dir,
+                fallback_context_dir,
                 path,
                 collect_affecting_sources,
             },
@@ -114,9 +123,10 @@ impl WorkerAssetReference {
 
 #[turbo_tasks::value_impl]
 impl ModuleReference for WorkerAssetReference {
-    #[turbo_tasks::function]
+    #[turbo_tasks::plain_function]
     async fn resolve_reference(&self) -> Result<Vc<ModuleResolveResult>> {
-        let asset_context = self.origin.asset_context().to_resolved().await?;
+        let origin = self.origin.into_trait_ref().await?;
+        let asset_context = origin.asset_context();
 
         let result = match (&self.worker_type, &self.request) {
             (WorkerType::WebWorker | WorkerType::SharedWebWorker, WorkerRequest::Url(request)) => {
@@ -132,28 +142,42 @@ impl ModuleReference for WorkerAssetReference {
             (
                 WorkerType::NodeWorkerThread,
                 WorkerRequest::Pattern {
-                    context_dir,
+                    static_files_only_context_dir,
+                    fallback_context_dir,
                     path,
                     collect_affecting_sources,
                 },
             ) => {
-                // Node.js worker resolution uses resolve_raw
-                let result = resolve_raw(
-                    context_dir.clone(),
+                let reference_type = ReferenceType::Worker(WorkerReferenceSubType::NodeWorker);
+                let mut results = Vec::new();
+                if let Some(static_files) = resolve_static_files(
+                    static_files_only_context_dir,
+                    *path,
+                    *collect_affecting_sources,
+                )
+                .await?
+                {
+                    results.push(
+                        asset_context.process_resolve_result(static_files, reference_type.clone()),
+                    );
+                }
+                let fallback = resolve_raw(
+                    fallback_context_dir.clone(),
                     **path,
                     *collect_affecting_sources,
                     /* force_in_lookup_dir */ false,
                 );
-                let reference_type = ReferenceType::Worker(WorkerReferenceSubType::NodeWorker);
-                let result = asset_context.process_resolve_result(result, reference_type.clone());
+                results
+                    .push(asset_context.process_resolve_result(fallback, reference_type.clone()));
+                let result = ModuleResolveResult::concat(results);
 
-                // Report an error if we cannot resolve
+                // Report an error if neither location resolves
                 handle_resolve_error(
                     result,
                     reference_type.clone(),
-                    *self.origin,
+                    origin.origin_path(),
                     Request::parse(path.owned().await?),
-                    self.origin.resolve_options(),
+                    origin.resolve_options(),
                     self.error_mode,
                     Some(self.issue_source),
                 )
@@ -165,13 +189,15 @@ impl ModuleReference for WorkerAssetReference {
             }
         };
 
-        // When tracing only (no code generation), return the resolved modules directly
-        // without wrapping them in WorkerLoaderModule
+        // Validate the resolved modules, but resolve straight to them: the
+        // `WorkerLoaderModule` is created later, during chunking, so it can be given the
+        // enclosing chunk group's availability info (see
+        // `ChunkingContext::worker_loader_chunk_item`). The `ChunkingType::Worker` edge is what
+        // tells the chunking traversal to do that.
         if self.tracing_only {
             return Ok(result);
         }
 
-        // Wrap each resolved module in a WorkerLoaderModule
         let result_ref = result.await?;
         let mut primary = Vec::with_capacity(result_ref.primary.len());
 
@@ -195,7 +221,7 @@ impl ModuleReference for WorkerAssetReference {
                                 .await?,
                             )
                             .resolved_cell(),
-                            path: self.origin.origin_path().owned().await?,
+                            path: origin.origin_path(),
                             source: Some(self.issue_source),
                         }
                         .resolved_cell()
@@ -224,7 +250,7 @@ impl ModuleReference for WorkerAssetReference {
                                 .await?,
                             )
                             .resolved_cell(),
-                            path: self.origin.origin_path().owned().await?,
+                            path: origin.origin_path(),
                             source: Some(self.issue_source),
                         }
                         .resolved_cell()
@@ -232,15 +258,7 @@ impl ModuleReference for WorkerAssetReference {
                         continue;
                     }
 
-                    let loader =
-                        WorkerLoaderModule::new(*chunkable, self.worker_type, *asset_context)
-                            .to_resolved()
-                            .await?;
-
-                    primary.push((
-                        request_key.clone(),
-                        ModuleResolveResultItem::Module(ResolvedVc::upcast(loader)),
-                    ));
+                    primary.push((request_key.clone(), resolve_item.clone()));
                 }
                 // Pass through other result types (External, Ignore, etc.)
                 _ => {
@@ -257,10 +275,13 @@ impl ModuleReference for WorkerAssetReference {
     }
 
     fn chunking_type(&self) -> Option<ChunkingType> {
-        Some(ChunkingType::Parallel {
-            inherit_async: false,
-            hoisted: false,
+        Some(ChunkingType::Worker {
+            ty: self.worker_type,
         })
+    }
+
+    fn source(&self) -> Option<IssueSource> {
+        Some(self.issue_source)
     }
 }
 
@@ -269,7 +290,13 @@ impl WorkerAssetReference {
     async fn get_module_type_issue_severity(&self) -> Result<IssueSeverity> {
         Ok(
             if self.error_mode != ResolveErrorMode::Error
-                || self.origin.resolve_options().await?.loose_errors
+                || self
+                    .origin
+                    .into_trait_ref()
+                    .await?
+                    .resolve_options()
+                    .await?
+                    .loose_errors
             {
                 IssueSeverity::Warning
             } else {
@@ -297,9 +324,14 @@ impl ValueToString for WorkerAssetReference {
 }
 
 impl IntoCodeGenReference for WorkerAssetReference {
+    fn into_reference(self) -> ResolvedVc<Box<dyn ModuleReference>> {
+        ResolvedVc::upcast(self.resolved_cell())
+    }
+
     fn into_code_gen_reference(
         self,
-        path: AstPath,
+        _trie: &AstPathTrieBuilder,
+        path: AstPathId,
     ) -> (ResolvedVc<Box<dyn ModuleReference>>, CodeGen) {
         let reference = self.resolved_cell();
         (
@@ -309,25 +341,24 @@ impl IntoCodeGenReference for WorkerAssetReference {
     }
 }
 
-#[derive(
-    PartialEq, Eq, TraceRawVcs, ValueDebugFormat, NonLocalValue, Hash, Debug, Encode, Decode,
-)]
+#[derive(PartialEq, Eq, ValueDebugFormat, NonLocalValue, Hash, Debug, Encode, Decode)]
 pub struct WorkerAssetReferenceCodeGen {
     reference: ResolvedVc<WorkerAssetReference>,
-    path: AstPath,
+    path: AstPathId,
 }
 
 impl WorkerAssetReferenceCodeGen {
     pub async fn code_generation(
         &self,
+        trie: &AstPathTrie,
         chunking_context: Vc<Box<dyn ChunkingContext>>,
     ) -> Result<CodeGeneration> {
         let reference = self.reference.await?;
 
         // Build the request for PatternMapping
-        let request = match &reference.request {
-            WorkerRequest::Url(request) => **request,
-            WorkerRequest::Pattern { path, .. } => Request::parse(path.owned().await?),
+        let (request, request_key) = match &reference.request {
+            WorkerRequest::Url(request) => (**request, request.await?.request()),
+            WorkerRequest::Pattern { path, .. } => (Request::parse(path.owned().await?), None),
         };
 
         // Use PatternMapping to handle both single and multiple (dynamic) worker results
@@ -335,15 +366,37 @@ impl WorkerAssetReferenceCodeGen {
             request,
             *reference.origin,
             chunking_context,
-            self.reference.resolve_reference(),
-            ResolveType::ChunkItem,
+            self.reference.resolve_reference().await?,
+            ResolveType::WorkerLoader(reference.worker_type),
+            None,
         )
         .await?;
 
-        // Transform `new Worker(url, opts)` into `require(id)(Worker, opts)`
-        // The loader module exports a function that creates the worker with all necessary
-        // configuration (entrypoint, chunks, forwarded globals, etc.)
-        let visitor = create_visitor!(self.path, visit_mut_expr, |expr: &mut Expr| {
+        // The referring module already references this helper over a separate parallel edge
+        // (`create_worker_module` is memoized, so this is the same module). Pass its exported
+        // function to the late worker loader at runtime.
+        let asset_context = reference.origin.into_trait_ref().await?.asset_context();
+        let helper = create_worker_module(*asset_context, reference.worker_type)
+            .to_resolved()
+            .await?;
+        let helper_id = helper.chunk_item_id(chunking_context).await?;
+        let helper_export =
+            match ResolvedVc::try_sidecast::<Box<dyn EcmascriptChunkPlaceable>>(helper) {
+                Some(placeable) => {
+                    generated_export_key(placeable, chunking_context, &rcstr!("default")).await?
+                }
+                None => rcstr!("default"),
+            };
+        let helper_expr = quote_expr!(
+            "$require($id)[$export]",
+            require: Expr = TURBOPACK_REQUIRE.into(),
+            id: Expr = module_id_to_lit(&helper_id),
+            export: Expr = Expr::Lit(Lit::Str(helper_export.to_string().into()))
+        );
+
+        // Transform `new Worker(url, opts)` into
+        // `require(loaderId)(require(helperId)[export], Worker, opts)`.
+        let visitor = create_visitor!(trie, self.path, visit_mut_expr, |expr: &mut Expr| {
             let message = if let Expr::New(new_expr) = expr {
                 if let Some(args) = &mut new_expr.args {
                     match args.first_mut() {
@@ -354,14 +407,26 @@ impl WorkerAssetReferenceCodeGen {
                             // Get the Worker constructor (callee)
                             let constructor = new_expr.callee.take();
 
-                            // Build the require call for the loader module
-                            let require_call = pm.create_require(*url_expr.take());
+                            // URL references are rewritten before their enclosing Worker
+                            // expression. Use the analyzed request string for the context lookup
+                            // instead of the rewritten URL object.
+                            let key_expr = match &request_key {
+                                Some(request) => Expr::Lit(Lit::Str(request.as_str().into())),
+                                None => *url_expr.take(),
+                            };
+                            let require_call = pm.create_require(key_expr);
 
-                            // Build the arguments: (WorkerConstructor, ...rest_args)
-                            let mut call_args = vec![ExprOrSpread {
-                                spread: None,
-                                expr: constructor,
-                            }];
+                            // Build the arguments: (createWorker, WorkerConstructor, ...rest_args)
+                            let mut call_args = vec![
+                                ExprOrSpread {
+                                    spread: None,
+                                    expr: helper_expr.clone(),
+                                },
+                                ExprOrSpread {
+                                    spread: None,
+                                    expr: constructor,
+                                },
+                            ];
                             // Add any remaining arguments (e.g., worker options)
                             call_args.extend(args.drain(1..));
 
@@ -394,5 +459,60 @@ impl WorkerAssetReferenceCodeGen {
         });
 
         Ok(CodeGeneration::visitors(vec![visitor]))
+    }
+}
+
+#[derive(PartialEq, Eq, ValueDebugFormat, NonLocalValue, Debug, Hash, Encode, Decode)]
+pub enum WorkerGlobalPlaceholder {
+    /// `const _TURBOPACK_WORKER_FORWARDED_GLOBALS_ = []`
+    ForwardedGlobals,
+    /// `const _TURBOPACK_WORKER_BASE_PATH_ = '_TURBOPACK_WORKER_BASE_PATH_REPLACE_'`
+    BasePath,
+}
+
+#[derive(PartialEq, Eq, ValueDebugFormat, NonLocalValue, Debug, Hash, Encode, Decode)]
+pub struct WorkerGlobalsReplacementCodeGen {
+    /// Which placeholder this codegen replaces (determines the injected value).
+    placeholder: WorkerGlobalPlaceholder,
+    path: AstPathId,
+}
+
+impl WorkerGlobalsReplacementCodeGen {
+    pub fn new(placeholder: WorkerGlobalPlaceholder, path: AstPathId) -> Self {
+        WorkerGlobalsReplacementCodeGen { placeholder, path }
+    }
+
+    pub async fn code_generation(
+        &self,
+        trie: &AstPathTrie,
+        chunking_context: Vc<Box<dyn ChunkingContext>>,
+    ) -> Result<CodeGeneration> {
+        let options = chunking_context.worker_configuration_options().await?;
+        let value: Expr = match self.placeholder {
+            WorkerGlobalPlaceholder::ForwardedGlobals => Expr::Array(ArrayLit {
+                span: DUMMY_SP,
+                elems: options
+                    .forwarded_globals
+                    .iter()
+                    .map(|global| Some(Expr::Lit(Lit::Str(global.as_str().into())).into()))
+                    .collect(),
+            }),
+            WorkerGlobalPlaceholder::BasePath => match &options.asset_prefix {
+                Some(asset_prefix) => Expr::Lit(Lit::Str(asset_prefix.as_str().into())),
+                None => Expr::Lit(Lit::Null(Null { span: DUMMY_SP })),
+            },
+        };
+
+        let visitor = create_visitor!(trie, self.path, visit_mut_expr, |expr: &mut Expr| {
+            *expr = value.clone();
+        });
+
+        Ok(CodeGeneration::visitors(vec![visitor]))
+    }
+}
+
+impl From<WorkerGlobalsReplacementCodeGen> for CodeGen {
+    fn from(val: WorkerGlobalsReplacementCodeGen) -> Self {
+        CodeGen::WorkerGlobalsReplacementCodeGen(val)
     }
 }

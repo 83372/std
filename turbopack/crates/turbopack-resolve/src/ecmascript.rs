@@ -1,17 +1,18 @@
 use anyhow::Result;
 use turbo_rcstr::rcstr;
-use turbo_tasks::{ResolvedVc, Vc};
+use turbo_tasks::{TraitRef, Vc};
 use turbopack_core::{
+    context::AssetContext,
     issue::IssueSource,
     reference_type::{CommonJsReferenceSubType, EcmaScriptModulesReferenceSubType, ReferenceType},
     resolve::{
         ModuleResolveResult, ResolveErrorMode, ResolveResult,
-        error::{handle_resolve_error, handle_resolve_source_error},
+        error::{handle_resolve_result, handle_resolve_source_error},
         options::{
             ConditionValue, ResolutionConditions, ResolveInPackage, ResolveIntoPackage,
             ResolveOptions,
         },
-        origin::{ResolveOrigin, ResolveOriginExt},
+        origin::ResolveOrigin,
         parse::Request,
         resolve,
     },
@@ -66,6 +67,9 @@ async fn apply_esm_specific_options_internal(
     for conditions in get_condition_maps(&mut options) {
         conditions.insert(rcstr!("import"), ConditionValue::Set);
         conditions.insert(rcstr!("require"), ConditionValue::Unset);
+        // Don't set "module-sync" to ConditionValue::Set here. When tracing, the Node.js runtime
+        // version might not support it yet, so we still want the "import"/"require"/"default"
+        // result anyway.
     }
 
     if clear_extensions {
@@ -83,6 +87,9 @@ pub async fn apply_cjs_specific_options(options: Vc<ResolveOptions>) -> Result<V
     for conditions in get_condition_maps(&mut options) {
         conditions.insert(rcstr!("import"), ConditionValue::Unset);
         conditions.insert(rcstr!("require"), ConditionValue::Set);
+        // Don't set "module-sync" to ConditionValue::Set here. When tracing, the Node.js runtime
+        // version might not support it yet, so we still want the "import"/"require"/"default"
+        // result anyway.
     }
     Ok(options.cell())
 }
@@ -95,10 +102,11 @@ pub async fn esm_resolve(
     issue_source: Option<IssueSource>,
 ) -> Result<Vc<ModuleResolveResult>> {
     let ty = ReferenceType::EcmaScriptModules(ty);
-    let options = *apply_esm_specific_options(origin.resolve_options(), &ty)
+    let origin_ref = origin.into_trait_ref().await?;
+    let options = *apply_esm_specific_options(origin_ref.resolve_options(), &ty)
         .to_resolved()
         .await?;
-    specific_resolve(origin, request, options, ty, error_mode, issue_source).await
+    specific_resolve(origin_ref, request, options, ty, error_mode, issue_source).await
 }
 
 #[turbo_tasks::function]
@@ -110,36 +118,35 @@ pub async fn cjs_resolve(
     error_mode: ResolveErrorMode,
 ) -> Result<Vc<ModuleResolveResult>> {
     let ty = ReferenceType::CommonJs(ty);
-    let options = *apply_cjs_specific_options(origin.resolve_options())
+    let origin_ref = origin.into_trait_ref().await?;
+    let options = *apply_cjs_specific_options(origin_ref.resolve_options())
         .to_resolved()
         .await?;
-    specific_resolve(origin, request, options, ty, error_mode, issue_source).await
+    specific_resolve(origin_ref, request, options, ty, error_mode, issue_source).await
 }
 
 #[turbo_tasks::function]
 pub async fn cjs_resolve_source(
-    origin: ResolvedVc<Box<dyn ResolveOrigin>>,
-    request: ResolvedVc<Request>,
+    origin: Vc<Box<dyn ResolveOrigin>>,
+    request: Vc<Request>,
     ty: CommonJsReferenceSubType,
     issue_source: Option<IssueSource>,
     error_mode: ResolveErrorMode,
 ) -> Result<Vc<ResolveResult>> {
     let ty = ReferenceType::CommonJs(ty);
-    let options = *apply_cjs_specific_options(origin.resolve_options())
+    let origin_ref = origin.into_trait_ref().await?;
+    let options = *apply_cjs_specific_options(origin_ref.resolve_options())
         .to_resolved()
         .await?;
-    let result = resolve(
-        origin.origin_path().await?.parent(),
-        ty.clone(),
-        *request,
-        options,
-    );
+    let origin_path = origin_ref.origin_path();
+    // Not `?`: a failed resolve is reported by `handle_resolve_source_error` below.
+    let result = resolve(origin_path.parent(), ty.clone(), request, options).await;
 
     handle_resolve_source_error(
         result,
         ty,
-        *origin,
-        *request,
+        origin_path,
+        request,
         options,
         error_mode,
         issue_source,
@@ -148,7 +155,7 @@ pub async fn cjs_resolve_source(
 }
 
 async fn specific_resolve(
-    origin: Vc<Box<dyn ResolveOrigin>>,
+    origin: TraitRef<Box<dyn ResolveOrigin>>,
     request: Vc<Request>,
     options: Vc<ResolveOptions>,
     reference_type: ReferenceType,
@@ -156,13 +163,19 @@ async fn specific_resolve(
     issue_source: Option<IssueSource>,
 ) -> Result<Vc<ModuleResolveResult>> {
     let result = origin
-        .resolve_asset(request, options, reference_type.clone())
-        .await?;
+        .asset_context()
+        .resolve_asset(
+            origin.origin_path(),
+            request,
+            options,
+            reference_type.clone(),
+        )
+        .await;
 
-    handle_resolve_error(
+    handle_resolve_result(
         result,
         reference_type,
-        origin,
+        origin.origin_path(),
         request,
         options,
         error_mode,

@@ -5,9 +5,9 @@ use std::{
 
 use anyhow::{Context, Result, anyhow, bail};
 use browserslist::Distrib;
-use swc_core::ecma::preset_env::{Version, Versions};
+use preset_env_base::{Versions, version::Version};
 use turbo_rcstr::{RcStr, rcstr};
-use turbo_tasks::{ResolvedVc, TaskInput, Vc};
+use turbo_tasks::{ResolvedVc, Vc};
 use turbo_tasks_env::ProcessEnv;
 use turbo_tasks_fs::FileSystemPathOption;
 
@@ -16,7 +16,7 @@ use crate::target::CompileTarget;
 static DEFAULT_NODEJS_VERSION: &str = "18.0.0";
 
 #[turbo_tasks::value]
-#[derive(Clone, Copy, Default, Hash, TaskInput, Debug)]
+#[derive(Clone, Copy, Default, Hash, Debug)]
 pub enum Rendering {
     #[default]
     None,
@@ -30,13 +30,21 @@ impl Rendering {
     }
 }
 
-#[turbo_tasks::value]
+#[turbo_tasks::value(shared)]
 pub enum ChunkLoading {
     Edge,
     /// CommonJS in Node.js
     NodeJs,
     /// `<script>` and `<link>` tags in the browser
     Dom,
+    /// Everything inlined into one entry chunk
+    SingleChunk,
+}
+
+impl ChunkLoading {
+    pub fn can_split_async(&self) -> bool {
+        matches!(self, ChunkLoading::NodeJs | ChunkLoading::Dom)
+    }
 }
 
 #[turbo_tasks::value]
@@ -53,8 +61,8 @@ impl Environment {
     }
 }
 
-#[turbo_tasks::value]
-#[derive(Debug, Hash, Clone, Copy, TaskInput)]
+#[turbo_tasks::value(task_input)]
+#[derive(Debug, Hash, Clone, Copy)]
 pub enum ExecutionEnvironment {
     NodeJsBuildTime(ResolvedVc<NodeJsEnvironment>),
     NodeJsLambda(ResolvedVc<NodeJsEnvironment>),
@@ -354,8 +362,8 @@ impl EdgeWorkerEnvironment {
 
 // TODO preset_env_base::Version implements Serialize/Deserialize incorrectly
 #[derive(Debug)]
-#[turbo_tasks::value(transparent, serialization = "none")]
-pub struct RuntimeVersions(#[turbo_tasks(trace_ignore)] pub Versions);
+#[turbo_tasks::value(transparent, serialization = "skip")]
+pub struct RuntimeVersions(#[turbo_tasks(unsafe_ignore)] pub Versions);
 
 #[turbo_tasks::value_impl]
 impl RuntimeVersions {
@@ -412,7 +420,10 @@ impl RuntimeVersions {
         // "opera_mobile": "37",
         // "electron": "1.1"
         let data = &self.0;
-        let supported = data.chrome.is_none_or(|v| v.major >= 50)
+        // Internet Explorer is never listed above, so Babel always transforms block scoping for
+        // it: IE 11 only partially supports `let` and `const`.
+        let supported = data.ie.is_none()
+            && data.chrome.is_none_or(|v| v.major >= 50)
             && data.opera.is_none_or(|v| v.major >= 37)
             && data.edge.is_none_or(|v| v.major >= 14)
             && data.firefox.is_none_or(|v| v.major >= 53)
@@ -425,6 +436,47 @@ impl RuntimeVersions {
             && data
                 .electron
                 .is_none_or(|v| v.major > 1 || (v.major == 1 && v.minor >= 1));
+
+        Vc::cell(supported)
+    }
+
+    /// Whether the environment supports destructuring declarations.
+    #[turbo_tasks::function]
+    pub fn supports_destructuring(&self) -> Vc<bool> {
+        // https://github.com/babel/babel/blob/b0e3517dc566880e76b5f1f4dcf7fcecba58337d/packages/babel-compat-data/data/plugins.json
+        // "chrome": "51",
+        // "opera": "38",
+        // "edge": "15",
+        // "firefox": "53",
+        // "safari": "14.1",
+        // "node": "6.5",
+        // "deno": "1",
+        // "ios": "14.5",
+        // "samsung": "5",
+        // "opera_mobile": "41",
+        // "electron": "1.2"
+        let data = &self.0;
+        // Internet Explorer never supported destructuring.
+        let supported = data.ie.is_none()
+            && data.chrome.is_none_or(|v| v.major >= 51)
+            && data.opera.is_none_or(|v| v.major >= 38)
+            && data.edge.is_none_or(|v| v.major >= 15)
+            && data.firefox.is_none_or(|v| v.major >= 53)
+            && data
+                .safari
+                .is_none_or(|v| v.major > 14 || (v.major == 14 && v.minor >= 1))
+            && data
+                .node
+                .is_none_or(|v| v.major > 6 || (v.major == 6 && v.minor >= 5))
+            && data.deno.is_none_or(|v| v.major >= 1)
+            && data
+                .ios
+                .is_none_or(|v| v.major > 14 || (v.major == 14 && v.minor >= 5))
+            && data.samsung.is_none_or(|v| v.major >= 5)
+            && data.opera_mobile.is_none_or(|v| v.major >= 41)
+            && data
+                .electron
+                .is_none_or(|v| v.major > 1 || (v.major == 1 && v.minor >= 2));
 
         Vc::cell(supported)
     }

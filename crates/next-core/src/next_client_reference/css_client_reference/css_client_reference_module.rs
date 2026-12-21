@@ -13,6 +13,8 @@ use turbopack_core::{
 };
 use turbopack_css::chunk::CssChunkPlaceable;
 
+use crate::next_client_reference::CLIENT_MERGE_TAG;
+
 /// A [`CssClientReferenceModule`] is a marker module used to indicate which
 /// client reference should appear in the client reference manifest.
 #[turbo_tasks::value]
@@ -36,10 +38,14 @@ impl CssClientReferenceModule {
 #[turbo_tasks::value_impl]
 impl Module for CssClientReferenceModule {
     #[turbo_tasks::function]
-    fn ident(&self) -> Vc<AssetIdent> {
-        self.client_module
+    async fn ident(&self) -> Result<Vc<AssetIdent>> {
+        Ok(self
+            .client_module
             .ident()
+            .owned()
+            .await?
             .with_modifier(rcstr!("css client reference"))
+            .into_vc())
     }
 
     #[turbo_tasks::function]
@@ -94,7 +100,7 @@ impl CssClientReference {
 
 #[turbo_tasks::value_impl]
 impl ModuleReference for CssClientReference {
-    #[turbo_tasks::function]
+    #[turbo_tasks::plain_function]
     fn resolve_reference(&self) -> Vc<ModuleResolveResult> {
         *ModuleResolveResult::module(self.module)
     }
@@ -102,7 +108,7 @@ impl ModuleReference for CssClientReference {
     fn chunking_type(&self) -> Option<ChunkingType> {
         Some(ChunkingType::Isolated {
             _ty: ChunkGroupType::Evaluated,
-            merge_tag: Some(rcstr!("client")),
+            merge_tag: Some(CLIENT_MERGE_TAG.clone()),
         })
     }
 }

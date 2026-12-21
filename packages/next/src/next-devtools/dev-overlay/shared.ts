@@ -1,14 +1,28 @@
+import type { RuntimeErrorMetadata } from '../../server/dev/hot-reloader-types'
 import { useReducer } from 'react'
 
 import type { FlightRouterState } from '../../shared/lib/app-router-types'
 import type { VersionInfo } from '../../server/dev/parse-version-info'
-import type { SupportedErrorEvent } from './container/runtime-error/render-error'
+import type {
+  SupportedErrorEvent,
+  RuntimeErrorEvent,
+} from './container/runtime-error/render-error'
 import type { DebugInfo } from '../shared/types'
 import type { DevIndicatorServerState } from '../../server/dev/dev-indicator-server-state'
 import { parseStack } from '../../server/lib/parse-stack'
 import { isConsoleError } from '../shared/console-error'
 import type { CacheIndicatorState } from './cache-indicator'
+import {
+  MAX_LIVE_COMPLETED_REQUEST_INSIGHTS,
+  type RequestInsight,
+  type RequestInsightDelta,
+  type RequestInsightsSnapshot,
+} from '../shared/request-insights'
+import { getLatestPageRequestIds } from '../shared/request-insights-summary'
 import { readInstantNavCookieState } from './components/instant-navs/instant-nav-cookie'
+import { isBlockingRouteInNavError } from './container/errors'
+import { isDynamicRoute } from '../../shared/lib/router/utils/is-dynamic'
+import { getRouteRegex } from '../../shared/lib/router/utils/route-regex'
 
 export type DevToolsConfig = {
   theme?: 'light' | 'dark' | 'system'
@@ -20,7 +34,10 @@ export type DevToolsConfig = {
   >
   devToolsPanelSize?: Record<string, { width: number; height: number }>
   scale?: number
-  hideShortcut?: string | null
+  requestInsights?: {
+    showInternal?: boolean
+    verbose?: boolean
+  }
 }
 
 export type Corners = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
@@ -56,6 +73,7 @@ export interface OverlayState {
   readonly staticIndicator: 'pending' | 'static' | 'dynamic' | 'disabled'
   readonly showIndicator: boolean
   readonly disableDevIndicator: boolean
+  readonly devIndicatorHideVersion: number
   readonly debugInfo: DebugInfo
   readonly routerType: 'pages' | 'app'
   /** This flag is used to handle the Error Overlay state in the "old" overlay.
@@ -72,9 +90,18 @@ export interface OverlayState {
   readonly page: string
   readonly tree: FlightRouterState | null
   readonly theme: 'light' | 'dark' | 'system'
-  readonly hideShortcut: string | null
   readonly instantNavs: boolean
+  readonly requestInsights: readonly RequestInsight[]
+  readonly requestInsightsConfig: Readonly<{
+    showInternal: boolean
+    verbose: boolean
+  }>
+  readonly hasVulnerabilityInsight: boolean
+  /** Tab the error overlay should show when it was opened for a specific
+   *  diagnostic type (the Issues or Insights badge/menu entries). */
+  readonly errorOverlayTab: ErrorOverlayTab | null
 }
+export type ErrorOverlayTab = 'errors' | 'instant'
 type DevtoolsPanelName = string
 export type OverlayDispatch = React.Dispatch<DispatcherEvent>
 
@@ -107,6 +134,70 @@ export const ACTION_DEVTOOLS_SCALE = 'devtools-scale'
 export const ACTION_DEVTOOLS_CONFIG = 'devtools-config'
 export const ACTION_INSTANT_NAVS_TOGGLE = 'instant-navs-toggle'
 export const ACTION_INSTANT_NAVS_RESET = 'instant-navs-reset'
+export const ACTION_INSTANT_ERRORS_CLEAR = 'instant-errors-clear'
+export const ACTION_REQUEST_INSIGHTS_SNAPSHOT = 'request-insights-snapshot'
+export const ACTION_REQUEST_INSIGHTS_UPDATE = 'request-insights-update'
+export const ACTION_VULNERABILITY_INSIGHT = 'vulnerability-insight'
+
+export function updateRequestInsights(
+  currentRequests: readonly RequestInsight[],
+  update: RequestInsight | RequestInsightDelta
+): RequestInsight[] {
+  const index = currentRequests.findIndex(
+    (request) => request.requestId === update.requestId
+  )
+  const previous = currentRequests[index]
+  let insight: RequestInsight
+  if ('spanOffset' in update) {
+    const { spanOffset, fetchOffset, ...metadata } = update
+    const spans = previous?.spans ?? []
+    const fetches = previous?.fetches ?? []
+    // Updates can arrive before the initial snapshot while HMR connects.
+    if (spanOffset > spans.length || fetchOffset > fetches.length) {
+      return [...currentRequests]
+    }
+    const addedSpans = update.spans.slice(spans.length - spanOffset)
+    const addedFetches = update.fetches.slice(fetches.length - fetchOffset)
+    insight = {
+      ...metadata,
+      completedAt: previous?.completedAt ?? update.completedAt,
+      status: previous?.status === 'error' ? 'error' : update.status,
+      spans: addedSpans.length > 0 ? [...spans, ...addedSpans] : spans,
+      fetches:
+        addedFetches.length > 0 ? [...fetches, ...addedFetches] : fetches,
+    }
+  } else {
+    insight = update
+  }
+  const requests = [...currentRequests]
+  if (index === -1) {
+    requests.push(insight)
+  } else if (
+    previous.completedAt === undefined &&
+    insight.completedAt !== undefined
+  ) {
+    requests.splice(index, 1)
+    requests.push(insight)
+  } else {
+    requests[index] = insight
+  }
+
+  const completed = requests.filter(
+    (request) => request.completedAt !== undefined
+  )
+  let excess = completed.length - MAX_LIVE_COMPLETED_REQUEST_INSIGHTS
+  if (excess <= 0) {
+    return requests
+  }
+
+  const retained = getLatestPageRequestIds(completed)
+  return requests.filter((request) => {
+    if (request.completedAt === undefined || excess <= 0) return true
+    if (retained.has(request.requestId)) return true
+    excess--
+    return false
+  })
+}
 
 export const STORAGE_KEY_PANEL_POSITION_PREFIX =
   '__nextjs-dev-tools-panel-position'
@@ -146,10 +237,12 @@ interface FastRefreshAction {
 interface UnhandledErrorAction {
   type: typeof ACTION_UNHANDLED_ERROR
   reason: Error
+  metadata?: RuntimeErrorMetadata
 }
 interface UnhandledRejectionAction {
   type: typeof ACTION_UNHANDLED_REJECTION
   reason: Error
+  metadata?: RuntimeErrorMetadata
 }
 
 interface DebugInfoAction {
@@ -174,6 +267,7 @@ interface DevIndicatorSetAction {
 
 interface ErrorOverlayOpenAction {
   type: typeof ACTION_ERROR_OVERLAY_OPEN
+  tab: ErrorOverlayTab
 }
 interface ErrorOverlayCloseAction {
   type: typeof ACTION_ERROR_OVERLAY_CLOSE
@@ -231,6 +325,26 @@ interface InstantNavResetAction {
   type: typeof ACTION_INSTANT_NAVS_RESET
 }
 
+interface InstantErrorsClearAction {
+  type: typeof ACTION_INSTANT_ERRORS_CLEAR
+  currentPath: string
+}
+
+interface RequestInsightsSnapshotAction {
+  type: typeof ACTION_REQUEST_INSIGHTS_SNAPSHOT
+  snapshot: RequestInsightsSnapshot
+}
+
+interface RequestInsightsUpdateAction {
+  type: typeof ACTION_REQUEST_INSIGHTS_UPDATE
+  insight: RequestInsightDelta
+}
+
+interface VulnerabilityInsightAction {
+  type: typeof ACTION_VULNERABILITY_INSIGHT
+  hasVulnerabilityInsight: boolean
+}
+
 export type DispatcherEvent =
   | BuildOkAction
   | BuildErrorAction
@@ -258,6 +372,10 @@ export type DispatcherEvent =
   | DevToolsConfigAction
   | CacheOnlyToggleAction
   | InstantNavResetAction
+  | InstantErrorsClearAction
+  | RequestInsightsSnapshotAction
+  | RequestInsightsUpdateAction
+  | VulnerabilityInsightAction
 
 const REACT_ERROR_STACK_BOTTOM_FRAME_REGEX =
   // 1st group: new frame + v8
@@ -272,6 +390,29 @@ const REACT_ERROR_STACK_BOTTOM_FRAME_REGEX =
 // This gets only the stack after React which is unaffected by StrictMode.
 function getStackIgnoringStrictMode(stack: string | undefined) {
   return stack?.split(REACT_ERROR_STACK_BOTTOM_FRAME_REGEX)[0]
+}
+
+export function getInstantErrorRoute(error: unknown): string | null {
+  if (!error || typeof error !== 'object') return null
+  const message = (error as Error).message
+  if (typeof message !== 'string') return null
+  if (!isBlockingRouteInNavError(message)) return null
+  const prefixMatch = /^Route "([^"]+)":/.exec(message)
+  return prefixMatch ? prefixMatch[1] : null
+}
+
+// The route stored on an instant error is the route *template* from
+// `workStore.route` (e.g. `/foo/[slug]`), but the page we track in dev
+// overlay state is the resolved URL (e.g. `/foo/123`). For dynamic routes
+// we compile the template to a regex so the clear-on-nav reducer keeps
+// errors whose template matches the page the user just landed on.
+export function routeTemplateMatchesPath(
+  template: string,
+  path: string
+): boolean {
+  if (template === path) return true
+  if (!isDynamicRoute(template)) return false
+  return getRouteRegex(template).re.test(path)
 }
 
 const shouldDisableDevIndicator =
@@ -305,6 +446,7 @@ export const INITIAL_OVERLAY_STATE: Omit<
   // but the HMR WebSocket is only created during hydration.
   showIndicator: hasInstantNavsCookie,
   disableDevIndicator: false,
+  devIndicatorHideVersion: 0,
   buildingIndicator: false,
   refreshState: { type: 'idle' },
   versionInfo: { installed: '0.0.0', staleness: 'unknown' },
@@ -318,8 +460,11 @@ export const INITIAL_OVERLAY_STATE: Omit<
   page: '',
   tree: null,
   theme: 'system',
-  hideShortcut: null,
   instantNavs: hasInstantNavsCookie,
+  requestInsights: [],
+  requestInsightsConfig: { showInternal: false, verbose: false },
+  hasVulnerabilityInsight: false,
+  errorOverlayTab: null,
 }
 
 function getInitialState(
@@ -337,16 +482,62 @@ function getInitialState(
   }
 }
 
+export function mergeErrorEvent(
+  events: readonly RuntimeErrorEvent[],
+  pendingEvent: RuntimeErrorEvent,
+  getOwnerStack: (error: Error) => string | null | undefined
+): readonly RuntimeErrorEvent[] {
+  const matchesError = (event: RuntimeErrorEvent) =>
+    // SpiderMonkey and JavaScriptCore don't include the error message in the stack.
+    // We don't want to dedupe errors with different messages for which we don't have a good stack.
+    '' + event.error === '' + pendingEvent.error &&
+    (event.error.stack === pendingEvent.error.stack ||
+      // TODO: Let ReactDevTools control deduping instead?
+      getStackIgnoringStrictMode(event.error.stack) ===
+        getStackIgnoringStrictMode(pendingEvent.error.stack)) &&
+    getOwnerStack(event.error) === getOwnerStack(pendingEvent.error)
+
+  let duplicateIndex = events.findIndex(
+    (event) =>
+      matchesError(event) &&
+      event.boundary?.kind === pendingEvent.boundary?.kind &&
+      event.boundary?.name === pendingEvent.boundary?.name
+  )
+
+  if (duplicateIndex === -1 && pendingEvent.isFatal) {
+    // A previous console report may become a fatal render error. Preserve its
+    // ID while attaching the catcher, without merging different caught paths.
+    duplicateIndex = events.findIndex(
+      (event) =>
+        matchesError(event) && !event.isFatal && event.boundary === undefined
+    )
+  }
+  if (duplicateIndex === -1) {
+    return [...events, pendingEvent]
+  }
+
+  const duplicate = events[duplicateIndex]
+  if (pendingEvent.isFatal && !duplicate.isFatal) {
+    return events.map((event, index) =>
+      index === duplicateIndex ? { ...pendingEvent, id: duplicate.id } : event
+    )
+  }
+
+  return events
+}
+
 export function useErrorOverlayReducer(
   routerType: 'pages' | 'app',
   getOwnerStack: (error: Error) => string | null | undefined,
   isRecoverableError: (error: Error) => boolean,
-  enableCacheIndicator: boolean
+  enableCacheIndicator: boolean,
+  enableRuntimeErrorReporting: boolean = false
 ) {
   function pushErrorFilterDuplicates(
     events: readonly SupportedErrorEvent[],
     id: number,
-    error: Error
+    error: Error,
+    metadata: RuntimeErrorMetadata | undefined
   ): readonly SupportedErrorEvent[] {
     const ownerStack = getOwnerStack(error)
     const frames = parseStack((error.stack || '') + (ownerStack || ''))
@@ -354,31 +545,39 @@ export function useErrorOverlayReducer(
       id,
       error,
       frames,
-      type: isRecoverableError(error)
-        ? 'recoverable'
-        : isConsoleError(error)
-          ? 'console'
-          : 'runtime',
+      type:
+        enableRuntimeErrorReporting && metadata !== undefined
+          ? 'runtime'
+          : isRecoverableError(error)
+            ? 'recoverable'
+            : isConsoleError(error)
+              ? 'console'
+              : 'runtime',
+    }
+    if (enableRuntimeErrorReporting) {
+      return mergeErrorEvent(
+        events as readonly RuntimeErrorEvent[],
+        {
+          ...pendingEvent,
+          isFatal: metadata?.fatal ?? false,
+          boundary: metadata?.boundary,
+        },
+        getOwnerStack
+      )
     }
     const pendingEvents = events.filter((event) => {
-      // Filter out duplicate errors
       return (
-        // SpiderMonkey and JavaScriptCore don't include the error message in the stack.
-        // We don't want to dedupe errors with different messages for which we don't have a good stack
         '' + event.error !== '' + pendingEvent.error ||
         (event.error.stack !== pendingEvent.error.stack &&
-          // TODO: Let ReactDevTools control deduping instead?
           getStackIgnoringStrictMode(event.error.stack) !==
             getStackIgnoringStrictMode(pendingEvent.error.stack)) ||
         getOwnerStack(event.error) !== getOwnerStack(pendingEvent.error)
       )
     })
-    // If there's nothing filtered out, the event is a brand new error
     if (pendingEvents.length === events.length) {
       pendingEvents.push(pendingEvent)
       return pendingEvents
     }
-    // Otherwise remain the same events
     return events
   }
 
@@ -430,7 +629,8 @@ export function useErrorOverlayReducer(
                 errors: pushErrorFilterDuplicates(
                   state.errors,
                   state.nextId,
-                  action.reason
+                  action.reason,
+                  action.metadata
                 ),
               }
             }
@@ -443,7 +643,8 @@ export function useErrorOverlayReducer(
                   errors: pushErrorFilterDuplicates(
                     state.errors,
                     state.nextId,
-                    action.reason
+                    action.reason,
+                    action.metadata
                   ),
                 },
               }
@@ -456,7 +657,16 @@ export function useErrorOverlayReducer(
           return { ...state, versionInfo: action.versionInfo }
         }
         case ACTION_DEV_INDICATOR_SET: {
-          return { ...state, disableDevIndicator: action.disabled }
+          return {
+            ...state,
+            disableDevIndicator: action.disabled,
+            devIndicatorHideVersion:
+              state.devIndicatorHideVersion + (action.disabled ? 1 : 0),
+            isErrorOverlayOpen:
+              action.disabled && !state.buildError
+                ? false
+                : state.isErrorOverlayOpen,
+          }
         }
         case ACTION_DEV_INDICATOR: {
           return {
@@ -467,7 +677,11 @@ export function useErrorOverlayReducer(
           }
         }
         case ACTION_ERROR_OVERLAY_OPEN: {
-          return { ...state, isErrorOverlayOpen: true }
+          return {
+            ...state,
+            isErrorOverlayOpen: true,
+            errorOverlayTab: action.tab,
+          }
         }
         case ACTION_ERROR_OVERLAY_CLOSE: {
           return { ...state, isErrorOverlayOpen: false }
@@ -515,7 +729,7 @@ export function useErrorOverlayReducer(
             devToolsPanelPosition,
             devToolsPanelSize,
             scale,
-            hideShortcut,
+            requestInsights: requestInsightsConfig,
           } = action.devToolsConfig
 
           return {
@@ -528,9 +742,16 @@ export function useErrorOverlayReducer(
               devToolsPanelPosition ?? state.devToolsPanelPosition,
             scale: scale ?? state.scale,
             devToolsPanelSize: devToolsPanelSize ?? state.devToolsPanelSize,
-            hideShortcut:
-              // hideShortcut can be null.
-              hideShortcut !== undefined ? hideShortcut : state.hideShortcut,
+            requestInsightsConfig: requestInsightsConfig
+              ? {
+                  showInternal:
+                    requestInsightsConfig.showInternal ??
+                    state.requestInsightsConfig.showInternal,
+                  verbose:
+                    requestInsightsConfig.verbose ??
+                    state.requestInsightsConfig.verbose,
+                }
+              : state.requestInsightsConfig,
           }
         }
         case ACTION_INSTANT_NAVS_TOGGLE: {
@@ -538,6 +759,35 @@ export function useErrorOverlayReducer(
         }
         case ACTION_INSTANT_NAVS_RESET: {
           return { ...state, instantNavs: false }
+        }
+        case ACTION_INSTANT_ERRORS_CLEAR: {
+          const remaining = state.errors.filter((event) => {
+            const route = getInstantErrorRoute(event.error)
+            if (route === null) return true
+            return routeTemplateMatchesPath(route, action.currentPath)
+          })
+          if (remaining.length === state.errors.length) {
+            return state
+          }
+          return { ...state, errors: remaining }
+        }
+        case ACTION_REQUEST_INSIGHTS_SNAPSHOT: {
+          return { ...state, requestInsights: action.snapshot.requests }
+        }
+        case ACTION_VULNERABILITY_INSIGHT: {
+          return {
+            ...state,
+            hasVulnerabilityInsight: action.hasVulnerabilityInsight,
+          }
+        }
+        case ACTION_REQUEST_INSIGHTS_UPDATE: {
+          return {
+            ...state,
+            requestInsights: updateRequestInsights(
+              state.requestInsights,
+              action.insight
+            ),
+          }
         }
         default: {
           return state

@@ -1,43 +1,30 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Normalize TURBO_API and TURBO_TOKEN: prefer runner .bashrc values,
-# fall back to Vercel's public API and the secret passed as an action input.
+# Default TURBO_API to Vercel's public API when the workflow does not set it.
 if [ -z "${TURBO_API:-}" ]; then
   export TURBO_API="https://api.vercel.com"
   echo "TURBO_API=${TURBO_API}" >> "$GITHUB_ENV"
 fi
 
-if [ -z "${TURBO_TOKEN:-}" ]; then
-  if [ -n "${INPUT_TURBO_TOKEN:-}" ]; then
-    export TURBO_TOKEN="${INPUT_TURBO_TOKEN}"
-    echo "TURBO_TOKEN=${TURBO_TOKEN}" >> "$GITHUB_ENV"
-  else
-    echo "WARNING: no TURBO_TOKEN available"
-  fi
+# Exported by `vercel/setup-turborepo-remote-cache-action`, and unset entirely
+# when that step was skipped. Bind them so the substring expansions below don't
+# trip `set -u`, which rejects an unset name even in `${var:0:3}`.
+TURBO_TOKEN="${TURBO_TOKEN:-}"
+TURBO_TEAM="${TURBO_TEAM:-}"
+
+if [ -z "$TURBO_TOKEN" ]; then
+  echo "WARNING: no TURBO_TOKEN available"
 fi
 
-if [ -z "${TURBO_TEAM:-}" ]; then
-  export TURBO_TEAM="vercel"
-  echo "TURBO_TEAM=${TURBO_TEAM}" >> "$GITHUB_ENV"
-fi
-
-echo "::add-mask::${TURBO_TOKEN:-}"
+echo "::add-mask::${TURBO_TOKEN}"
 echo "Cache endpoint: ${TURBO_API:0:9}..."
 echo "TURBO_TOKEN: ${TURBO_TOKEN:0:3}..."
 echo "TURBO_TEAM: ${TURBO_TEAM}"
 
-# Kill stale processes from cancelled builds on self-hosted runners.
-sccache --stop-server 2>/dev/null || true
-pkill -9 -x cargo 2>/dev/null || true
-pkill -9 -x rustc 2>/dev/null || true
-
-# Install sccache via turbo task (cached by scripts/sccache-version).
-TURBO="pnpm dlx turbo@${TURBO_VERSION:-latest}"
-$TURBO run build-sccache ${TURBO_ARGS:-}
-SCCACHE_PATH="${GITHUB_WORKSPACE}/target/sccache/bin"
-export PATH="${SCCACHE_PATH}:${PATH}"
-echo "${SCCACHE_PATH}" >> "$GITHUB_PATH"
+# Install vercel/sccache fork via cargo-binstall.
+# cargo-binstall is installed by .github/actions/setup-rust.
+cargo binstall --no-confirm --git https://github.com/vercel/sccache sccache
 sccache --version
 
 # Set env vars for the sccache server (export) and subsequent steps (GITHUB_ENV).
@@ -46,7 +33,8 @@ set_env() {
   echo "$1=$2" >> "$GITHUB_ENV"
 }
 
-set_env RUSTC_WRAPPER sccache
+# Temporary disable while we work out binstall issue
+#set_env RUSTC_WRAPPER sccache
 set_env SCCACHE_BASEDIRS "${INPUT_BASE_DIR:-${GITHUB_WORKSPACE}}"
 set_env CARGO_INCREMENTAL 0
 set_env SCCACHE_IDLE_TIMEOUT 0

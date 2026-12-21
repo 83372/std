@@ -1,17 +1,13 @@
 {
   "compilerOptions": {
     "target": "ES2018",
-    "module": "commonjs",
-    "moduleResolution": "node",
-    "ignoreDeprecations": "6.0",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
     "strict": true,
     "importHelpers": false,
     "noEmitHelpers": false,
     "skipLibCheck": true,
-    "outDir": "./dist",
-    "paths": {
-      "@vercel/webpack-nft": ["./packages/webpack-nmt/src/index.ts"]
-    }
+    "outDir": "./dist"
   },
   "exclude": ["node_modules", "target"]
 }
